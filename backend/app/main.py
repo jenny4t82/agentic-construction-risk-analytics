@@ -52,7 +52,7 @@ from .persistence import (
 from .utils.draw import draw_bounding_boxes
 from .image_storage import get_observation_image_path, save_observation_images
 from .risk_agent import LABEL_TO_HAZARD, SiteRiskAgent
-from .reporting import available_work_areas, get_safety_report
+from .reporting import available_work_areas, get_report_pdf_evidence, get_safety_report
 from .report_pdf import render_safety_report_pdf
 from .safety_agent import assess_safety, decide_alert, detect_objects, load_model
 from .safety_graph import run_safety_graph
@@ -1007,8 +1007,15 @@ def download_report(
         work_area=work_area, include_unassigned=include_unassigned,
     )
     filename = f"SafeSite_Safety_Report_{report['generated_at']:%Y-%m-%d_%H%M}.pdf"
+    try:
+        evidence = get_report_pdf_evidence(db, report) if db is not None else []
+        content = render_safety_report_pdf(report, evidence_items=evidence)
+    except Exception as error:
+        # Keep internal details and filesystem paths out of the HTTP response/log.
+        logger.error("Safety report PDF generation failed (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to generate safety report PDF") from error
     return Response(
-        content=render_safety_report_pdf(report), media_type="application/pdf",
+        content=content, media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 

@@ -15,6 +15,15 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
   const modalRef = useRef<HTMLDivElement>(null);
   const closeModal = useCallback(() => setModalImage(null), []);
   useModalFocus(!!modalImage, modalRef, closeModal);
+  const markUnavailable = (variant: 'original' | 'annotated') => {
+    const failedUrl = images[variant];
+    setImages((current) => {
+      const remaining = { ...current };
+      delete remaining[variant];
+      return remaining;
+    });
+    if (modalImage?.url === failedUrl) setModalImage(null);
+  };
 
   useEffect(() => {
     let active = true;
@@ -88,6 +97,7 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                   alt={`Original upload for observation ${observationId}`}
                   className="max-h-[260px] w-auto max-w-full object-contain cursor-zoom-in"
                   onClick={() => setModalImage({ url: images.original!, title: `Original Image · Observation ${observationId}` })}
+                  onError={() => markUnavailable('original')}
                   loading="lazy"
                 />
               </button>
@@ -117,6 +127,7 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                   alt={`Detection overlay for observation ${observationId}`}
                   className="max-h-[260px] w-auto max-w-full object-contain cursor-zoom-in"
                   onClick={() => setModalImage({ url: images.annotated!, title: `Detection Overlay · Observation ${observationId}` })}
+                  onError={() => markUnavailable('annotated')}
                   loading="lazy"
                 />
               </button>

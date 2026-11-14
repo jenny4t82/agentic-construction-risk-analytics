@@ -95,9 +95,9 @@ export function RecurrenceAnalyticsPage({ onNavigate: _onNavigate }: { onNavigat
   return <main className="space-y-6 sm:space-y-7">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <p className="text-sm font-bold text-teal-700">Historical observation review</p>
-        <h2 className="mt-1 text-3xl font-bold text-slate-900">Recurrence analytics</h2>
-        <p className="mt-2 max-w-3xl text-sm text-slate-600">A recurring result means the same supported PPE hazard category was recorded in the same named work area across at least two distinct observations.</p>
+        <p className="page-kicker text-teal-700">Historical observation review</p>
+        <h2 className="page-title text-slate-900">Recurrence analytics</h2>
+        <p className="page-description text-slate-600">A recurring result means the same supported PPE hazard category was recorded in the same named work area across at least two distinct observations.</p>
       </div>
       <button type="button" onClick={() => void load(bounds)} disabled={loading} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:border-teal-400 disabled:opacity-60"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh</button>
     </header>

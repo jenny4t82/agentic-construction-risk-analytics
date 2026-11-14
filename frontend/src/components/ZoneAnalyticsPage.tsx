@@ -41,7 +41,7 @@ export function ZoneAnalyticsPage() {
 
   return <main className="space-y-6 sm:space-y-7">
     <header className="flex flex-wrap items-end justify-between gap-4">
-      <div><p className="text-sm font-bold text-teal-700">Pattern review</p><h2 className="mt-1 text-3xl font-bold text-slate-900">Zone analytics</h2><p className="mt-2 max-w-3xl text-sm text-slate-600">Investigate persisted PPE findings by work area. Finding frequency and observation risk are reported as separate measures.</p></div>
+      <div><p className="page-kicker text-teal-700">Pattern review</p><h2 className="page-title text-slate-900">Zone analytics</h2><p className="page-description text-slate-600">Investigate persisted PPE findings by work area. Finding frequency and observation risk are reported as separate measures.</p></div>
       <button type="button" onClick={() => setReloadVersion(value => value + 1)} disabled={loading || rangeInvalid} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:border-teal-400 disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh</button>
     </header>
 

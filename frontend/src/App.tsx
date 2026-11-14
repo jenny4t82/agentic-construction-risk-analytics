@@ -4,7 +4,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext';
 import { LoginPage, SignupPage } from './auth/AuthPages';
 import { checkBackendHealth, fetchAlerts, fetchObservationDetail, fetchObservations, submitImageAssessment } from './api/client';
 import { AlertsPage } from './components/AlertsPage';
-import { AppShell, type AppSection } from './components/AppShell';
+import { AppShell } from './components/AppShell';
 import { AssessmentResults } from './components/AssessmentResults';
 import { ImageUploader } from './components/ImageUploader';
 import { ObservationHistory } from './components/ObservationHistory';
@@ -13,18 +13,29 @@ import { ObservationRow } from './components/ObservationRow';
 import { RecurrenceAnalyticsPage } from './components/RecurrenceAnalyticsPage';
 import { ReportsPage } from './components/ReportsPage';
 import { ZoneAnalyticsPage } from './components/ZoneAnalyticsPage';
-import type { AlertDetailResponse, AssessmentsResponse, ImageAssessmentParams, ObservationDetailResponse } from './types';
+import { ProfilePage } from './components/ProfilePage';
+import { SettingsPage } from './components/SettingsPage';
+import { loadUserPreferences, useUserPreferences } from './hooks/useUserPreferences';
+import { isAppPage, type AppPage } from './types/navigation';
+import type { AlertDetailResponse, AssessmentsResponse, AuthUser, ImageAssessmentParams, ObservationDetailResponse } from './types';
 
 type AuthRoute = 'login' | 'signup';
-const readRoute = (): AppSection | AuthRoute => {
+type Route = AppPage | AuthRoute;
+const explicitPageFromLocation = (): AppPage | null => {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash.slice(1).split('?')[0];
+  const candidate = hash === 'history' ? 'incidents' : hash === 'experimental' ? 'analysis' : hash;
+  if (isAppPage(candidate)) return candidate;
+  if (!hash && new URLSearchParams(window.location.search).get('tab') === 'experimental') return 'analysis';
+  return null;
+};
+const readRoute = (): Route => {
   const hash = typeof window === 'undefined' ? '' : window.location.hash.slice(1).split('?')[0];
   if (hash === 'login' || hash === 'signup') return hash;
-  if (hash === 'incidents' || hash === 'history' || hash === 'alerts' || hash === 'zones' || hash === 'recurrence' || hash === 'reports' || hash === 'analysis' || hash === 'experimental') return hash === 'history' ? 'incidents' : hash === 'experimental' ? 'analysis' : hash;
-  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'experimental') return 'analysis';
-  return 'overview';
+  return explicitPageFromLocation() ?? 'overview';
 };
 
-function SafetyWorkspace({ view, onNavigate }: { view: 'analysis' | 'incidents'; onNavigate: (section: AppSection) => void }) {
+function SafetyWorkspace({ view, onNavigate }: { view: 'analysis' | 'incidents'; onNavigate: (section: AppPage) => void }) {
   const [isBackendHealthy, setIsBackendHealthy] = useState(false);
   const [isDatabaseConfigured, setIsDatabaseConfigured] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -152,16 +163,40 @@ function SafetyWorkspace({ view, onNavigate }: { view: 'analysis' | 'incidents';
   </div>;
 }
 
+function AuthenticatedWorkspace({ user, section, navigate, onLogout }: { user: AuthUser; section: AppPage; navigate: (next: Route) => void; onLogout: () => void }) {
+  const preferences = useUserPreferences(user.user_id);
+  return <AppShell activeSection={section} onNavigate={navigate} user={user} isSidebarCollapsed={preferences.preferences.sidebarCollapsed} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onLogout={onLogout}>
+    {section === 'overview' && <OverviewPage onNavigate={navigate} />}
+    {(section === 'incidents' || section === 'analysis') && <SafetyWorkspace key={section} view={section} onNavigate={navigate} />}
+    {section === 'alerts' && <AlertsPage onNavigate={navigate} />}
+    {section === 'zones' && <ZoneAnalyticsPage />}
+    {section === 'recurrence' && <RecurrenceAnalyticsPage onNavigate={navigate} />}
+    {section === 'reports' && <ReportsPage />}
+    {section === 'profile' && <ProfilePage user={user} />}
+    {section === 'settings' && <SettingsPage preferences={preferences.preferences} storageAvailable={preferences.storageAvailable} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onDefaultLandingPageChange={preferences.setDefaultLandingPage} onReset={preferences.reset} />}
+  </AppShell>;
+}
+
 function AuthenticatedApp() {
   const { user, isLoading, logout } = useAuth();
-  const [route, setRoute] = useState<AppSection | AuthRoute>(readRoute);
+  const [route, setRoute] = useState<Route>(readRoute);
   useEffect(() => { const onHash = () => setRoute(readRoute()); window.addEventListener('hashchange', onHash); return () => window.removeEventListener('hashchange', onHash); }, []);
-  const navigate = (next: AppSection | AuthRoute) => { window.location.hash = next; setRoute(next); };
-  useEffect(() => { if (!isLoading && !user && route !== 'login' && route !== 'signup') navigate('login'); if (user && (route === 'login' || route === 'signup')) navigate('overview'); }, [isLoading, user, route]);
+  const navigate = (next: Route) => { window.location.hash = next; setRoute(next); };
+  useEffect(() => {
+    if (isLoading) return;
+    if (!user) {
+      if (route !== 'login' && route !== 'signup') navigate('login');
+      return;
+    }
+    if (explicitPageFromLocation()) return;
+    const target = loadUserPreferences(user.user_id).preferences.defaultLandingPage;
+    if (window.location.hash !== `#${target}`) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${target}`);
+    if (route !== target) setRoute(target);
+  }, [isLoading, user, route]);
   if (isLoading) return <div className="min-h-screen bg-[#f4f7f7] flex items-center justify-center text-sm text-slate-500">Restoring your SafeSite session…</div>;
   if (!user) return route === 'signup' ? <SignupPage onNavigate={(next) => navigate(next)} /> : <LoginPage onNavigate={(next) => navigate(next)} />;
-  const section = route === 'login' || route === 'signup' ? 'overview' : route;
-  return <AppShell activeSection={section} onNavigate={navigate} user={user} onLogout={() => { logout(); navigate('login'); }}>{section === 'overview' && <OverviewPage onNavigate={navigate} />}{(section === 'incidents' || section === 'analysis') && <SafetyWorkspace key={section} view={section} onNavigate={navigate} />}{section === 'alerts' && <AlertsPage onNavigate={navigate} />}{section === 'zones' && <ZoneAnalyticsPage />}{section === 'recurrence' && <RecurrenceAnalyticsPage onNavigate={navigate} />}{section === 'reports' && <ReportsPage />}</AppShell>;
+  const section = explicitPageFromLocation() ?? loadUserPreferences(user.user_id).preferences.defaultLandingPage;
+  return <AuthenticatedWorkspace key={user.user_id} user={user} section={section} navigate={navigate} onLogout={() => { logout(); navigate('login'); }} />;
 }
 
 export function App() { return <AuthProvider><AuthenticatedApp /></AuthProvider>; }

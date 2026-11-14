@@ -1,36 +1,29 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModalFocus } from '../utils/useModalFocus';
-import { Activity, Bell, ChevronLeft, ChevronRight, FileText, LayoutDashboard, LogOut, Menu, ShieldAlert, Sparkles, MapPinned, Repeat2, X } from 'lucide-react';
-import type { UserRole } from '../types';
+import { Activity, Bell, ChevronLeft, ChevronRight, FileText, LayoutDashboard, LogOut, Menu, ShieldAlert, Sparkles, MapPinned, Repeat2, X, UserRound, Settings } from 'lucide-react';
+import type { AuthUser } from '../types';
+import { appPageLabel, appSectionOptions, type AppPage } from '../types/navigation';
 import { BrandLockup } from './BrandLockup';
 
-export type AppSection = 'overview' | 'incidents' | 'alerts' | 'zones' | 'recurrence' | 'analysis' | 'reports';
+export type { AppSection } from '../types/navigation';
 
 interface AppShellProps {
-  activeSection: AppSection;
-  onNavigate: (section: AppSection) => void;
-  user: { email: string; role: UserRole };
+  activeSection: AppPage;
+  onNavigate: (section: AppPage) => void;
+  user: AuthUser;
+  isSidebarCollapsed: boolean;
+  onSidebarCollapsedChange: (collapsed: boolean) => void;
   onLogout: () => void;
   children: ReactNode;
 }
+const navIcons = { overview: LayoutDashboard, analysis: Sparkles, incidents: ShieldAlert, alerts: Bell, zones: MapPinned, recurrence: Repeat2, reports: FileText };
+const accountItems = [{ id: 'profile' as const, label: 'Profile', icon: UserRound }, { id: 'settings' as const, label: 'Settings', icon: Settings }];
 
-const navItems: { id: AppSection; label: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'analysis', label: 'AI Safety Analysis', icon: Sparkles },
-  { id: 'incidents', label: 'Safety Incidents', icon: ShieldAlert },
-  { id: 'alerts', label: 'Alert Register', icon: Bell },
-  { id: 'zones', label: 'Zone Analytics', icon: MapPinned },
-  { id: 'recurrence', label: 'Recurrence Analytics', icon: Repeat2 },
-  { id: 'reports', label: 'Reports', icon: FileText },
-];
-
-function roleLabel(role: UserRole): string {
-  return role === 'safety_officer' ? 'Safety Officer' : role[0].toUpperCase() + role.slice(1);
+function roleLabel(role: AuthUser['role']): string {
+  return role === 'safety_officer' ? 'Safety Officer' : role === 'admin' ? 'Administrator' : 'User';
 }
 
-const COLLAPSED_STORAGE_KEY = 'safesite.sidebar_collapsed';
-
-export function AppShell({ activeSection, onNavigate, user, onLogout, children }: AppShellProps) {
+export function AppShell({ activeSection, onNavigate, user, isSidebarCollapsed: isCollapsed, onSidebarCollapsedChange, onLogout, children }: AppShellProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -42,26 +35,7 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
     media.addEventListener('change', changed);
     return () => media.removeEventListener('change', changed);
   }, []);
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.sessionStorage.getItem(COLLAPSED_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleCollapsed = () => {
-    setIsCollapsed((prev) => {
-      const next = !prev;
-      try {
-        window.sessionStorage.setItem(COLLAPSED_STORAGE_KEY, String(next));
-      } catch {
-        // sessionStorage might be restricted
-      }
-      return next;
-    });
-  };
+  const toggleCollapsed = () => onSidebarCollapsedChange(!isCollapsed);
 
   return (
     <div className="min-h-screen bg-[#f4f7f7] text-slate-900 lg:flex">
@@ -148,8 +122,9 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
           >
             Workspace
           </p>
-          <nav className="space-y-1.5">
-            {navItems.map(({ id, label, icon: Icon }) => {
+          <nav aria-label="Workspace navigation" className="space-y-1.5">
+            {appSectionOptions.map(({ id, label }) => {
+              const Icon = navIcons[id];
               const isActive = activeSection === id;
               return (
                 <button
@@ -160,6 +135,7 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
                   }}
                   title={label}
                   aria-label={label}
+                  aria-current={isActive ? 'page' : undefined}
                   className={`w-full flex items-center ${
                     isCollapsed ? 'lg:justify-center lg:px-0' : 'gap-3 px-3'
                   } py-3 rounded-xl text-sm font-semibold transition ${
@@ -173,6 +149,10 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
                 </button>
               );
             })}
+          </nav>
+          <p className={`mt-7 px-3 text-[10px] uppercase tracking-[.2em] font-bold text-teal-100/45 mb-3 ${isCollapsed ? 'lg:hidden' : ''}`}>Account</p>
+          <nav aria-label="Account navigation" className="space-y-1.5">
+            {accountItems.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => { onNavigate(id); setSidebarOpen(false); }} title={label} aria-label={label} aria-current={activeSection === id ? 'page' : undefined} className={`w-full flex items-center ${isCollapsed ? 'lg:justify-center lg:px-0' : 'gap-3 px-3'} py-3 rounded-xl text-sm font-semibold transition ${activeSection === id ? 'bg-amber-400 text-[#102f33] shadow-xs' : 'text-teal-50/70 hover:bg-white/10 hover:text-white'} focus:outline-hidden focus:ring-2 focus:ring-amber-400`}><Icon size={19} className="shrink-0" /><span className={`truncate ${isCollapsed ? 'lg:hidden' : ''}`}>{label}</span></button>)}
           </nav>
         </div>
 
@@ -212,7 +192,7 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
           <div className="flex items-center gap-3">
             {/* Mobile menu toggle */}
             <button
-              className="lg:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-700"
+              className="lg:hidden rounded-lg p-2 text-slate-700 hover:bg-slate-100 focus-visible:ring-2 focus-visible:ring-teal-700"
               onClick={() => setSidebarOpen(true)}
               aria-label="Open navigation"
               aria-expanded={sidebarOpen}
@@ -224,7 +204,7 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
             {/* Desktop collapse toggle in header */}
             <button
               type="button"
-              className="hidden lg:flex p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+              className="hidden rounded-lg p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-teal-700 lg:flex"
               onClick={toggleCollapsed}
               title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -235,22 +215,22 @@ export function AppShell({ activeSection, onNavigate, user, onLogout, children }
             <div>
               <p className="text-xs font-bold uppercase tracking-[.17em] text-teal-700">SafeSite workspace</p>
               <h1 className="text-lg sm:text-xl font-bold text-slate-900">
-                {navItems.find((item) => item.id === activeSection)?.label}
+                {appPageLabel(activeSection)}
               </h1>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="hidden sm:block text-right">
-              <p className="text-sm font-bold text-slate-800">{user.email}</p>
+            <div className="hidden max-w-[min(24rem,40vw)] text-right sm:block">
+              <p className="truncate text-sm font-bold text-slate-800" title={user.email}>{user.email}</p>
               <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">{roleLabel(user.role)}</p>
             </div>
-            <div className="w-10 h-10 rounded-full bg-teal-100 text-teal-800 flex items-center justify-center font-bold">
+            <div aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-100 font-bold text-teal-800">
               {user.email[0]?.toUpperCase()}
             </div>
             <button
               onClick={onLogout}
-              className="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors"
+              className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:ring-2 focus-visible:ring-rose-600"
               title="Sign out"
               aria-label="Sign out"
             >

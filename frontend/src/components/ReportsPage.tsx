@@ -143,9 +143,9 @@ export function ReportsPage() {
 
   return <div className="mx-auto max-w-7xl space-y-6 sm:space-y-8">
     <header className="rounded-2xl bg-gradient-to-r from-slate-900 to-teal-900 p-5 text-white shadow-sm sm:p-7">
-      <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-200">Persisted safety records</p>
-      <h2 className="mt-2 text-2xl font-bold sm:text-3xl">Safety Intelligence Reports</h2>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-200">Review observation risk, PPE findings, safety cases, recorded alert lifecycle, and a bounded selection of evidence in one report.</p>
+      <p className="page-kicker text-teal-200">Persisted safety records</p>
+      <h2 className="page-title mt-2 text-white">Safety Intelligence Reports</h2>
+      <p className="page-description mt-2 text-slate-200">Review observation risk, PPE findings, safety cases, recorded alert lifecycle, and a bounded selection of evidence in one report.</p>
     </header>
 
     <form onSubmit={preview} className="panel space-y-5 p-4 sm:p-6">

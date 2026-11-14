@@ -299,19 +299,19 @@ export function ObservationHistory({
 
   return (
     <div className="space-y-6">
-      {/* 1. Page Header with Claude-like Polish */}
+      {/* Page heading and primary actions */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-1">
         <div>
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-teal-600 animate-pulse" />
-            <p className="text-xs font-bold uppercase tracking-[.18em] text-teal-700">
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-teal-700" />
+            <p className="page-kicker text-teal-700">
               Investigation Workspace
             </p>
           </div>
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 mt-1">
+          <h2 className="page-title text-slate-900">
             Safety Incidents
           </h2>
-          <p className="text-sm text-slate-500 mt-1.5 max-w-2xl leading-relaxed">
+          <p className="page-description text-slate-600">
             Investigate observations, review PPE findings, and manage assessments.
           </p>
         </div>
@@ -322,7 +322,7 @@ export function ObservationHistory({
             <button
               type="button"
               onClick={() => onNavigate('analysis')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold transition-colors shadow-xs"
+              className="button-primary text-xs sm:text-sm"
             >
               <Sparkles size={16} />
               <span>Analyze Another Image</span>
@@ -330,7 +330,7 @@ export function ObservationHistory({
           ) : (
             <a
               href="#analysis"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold transition-colors shadow-xs"
+              className="button-primary text-xs sm:text-sm"
             >
               <Sparkles size={16} />
               <span>Analyze Another Image</span>
@@ -344,7 +344,7 @@ export function ObservationHistory({
               parentOnRefresh?.();
             }}
             disabled={isLoading}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold transition-colors shadow-2xs disabled:opacity-50"
+            className="button-secondary text-xs sm:text-sm disabled:opacity-50"
             title={`Last refreshed at ${lastRefreshed.toLocaleTimeString()}`}
           >
             <RefreshCw size={15} className={isLoading ? 'animate-spin text-teal-700' : 'text-slate-500'} />
@@ -356,7 +356,7 @@ export function ObservationHistory({
       {/* 2. Meaningful Backend Summary Metrics Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Metric 1: Total Observations */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col justify-between">
+        <div className="panel p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Total Observations
@@ -369,7 +369,7 @@ export function ObservationHistory({
             <p className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
               {totalObservations}
             </p>
-            <p className="text-[11px] text-slate-400 mt-1">Recorded audit trail</p>
+            <p className="text-[11px] text-slate-600 mt-1">Distinct persisted observation IDs</p>
           </div>
         </div>
 
@@ -403,10 +403,10 @@ export function ObservationHistory({
         </div>
 
         {/* Metric 3: High / Critical Findings */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col justify-between">
+        <div className="panel p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500">
             <span className="text-xs font-semibold uppercase tracking-wider text-rose-800">
-              High / Critical
+              High / Critical findings
             </span>
             <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center">
               <ShieldAlert size={16} />
@@ -416,12 +416,12 @@ export function ObservationHistory({
             <p className="text-2xl sm:text-3xl font-bold tracking-tight text-rose-900">
               {highCriticalFindings}
             </p>
-            <p className="text-[11px] text-slate-400 mt-1">Urgent & actionable findings</p>
+            <p className="text-[11px] text-slate-600 mt-1">Individual findings at these risk bands</p>
           </div>
         </div>
 
         {/* Metric 4: Completed Assessments */}
-        <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col justify-between">
+        <div className="panel p-4 sm:p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500">
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-800">
               Completed Assessments
@@ -434,7 +434,7 @@ export function ObservationHistory({
             <p className="text-2xl sm:text-3xl font-bold tracking-tight text-emerald-950">
               {completedAssessments}
             </p>
-            <p className="text-[11px] text-slate-400 mt-1">Fully calculated risk records</p>
+            <p className="text-[11px] text-slate-600 mt-1">Latest completed assessments</p>
           </div>
         </div>
       </div>

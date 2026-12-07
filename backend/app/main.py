@@ -2,20 +2,23 @@
 
 import email
 import hashlib
+import json
 import logging
 import os
 import tempfile
 from dataclasses import replace
 from datetime import datetime, timezone
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -37,7 +40,12 @@ from .detector import (
 )
 from .decision_engine import evaluate_safety_decision
 from .models import DetectedHazard, NormalizedObservation
-from .db_models import Alert, DetectedHazardRecord, Observation, UserAccount
+from .db_models import (
+    Alert, ComplianceEvaluation, ComplianceEvaluationResult, ComplianceReview,
+    DetectedHazardRecord, InsuranceAssessmentSnapshot, InsuranceHumanReview,
+    InsuranceIncidentDraft, InsuranceIncidentDraftRevision, Observation,
+    UserAccount, WorkAreaPolicyAssignment,
+)
 from .persistence import (
     AssessmentCompletionConflict,
     complete_pending_assessment,
@@ -52,13 +60,34 @@ from .persistence import (
 from .utils.draw import draw_bounding_boxes
 from .image_storage import get_observation_image_path, save_observation_images
 from .risk_agent import LABEL_TO_HAZARD, SiteRiskAgent
+from .risk_validation import RiskInputError
 from .reporting import available_work_areas, get_report_pdf_evidence, get_safety_report
 from .report_pdf import render_safety_report_pdf
+from .reporting_api import router as consolidated_reporting_router
 from .safety_agent import assess_safety, decide_alert, detect_objects, load_model
 from .safety_graph import run_safety_graph
 from .assessment_context import assessment_state, correct_assessment, find_assessment
 from .assessment_queries import overall_risk_summary, query_observations, summarize
 from .safety_cases import case_status, get_safety_case_alerts, group_safety_cases, list_safety_case_records
+from .compliance import AUTOMATIC_PPE_RULE_IDS, AUTOMATIC_PPE_RULE_VERSION, POLICY_CATALOG, POLICY_VERSION, check_compliance, evaluate_automatic_ppe, observation_to_event, policy_catalog, screen_demo_ppe
+from .compliance_analytics import ComplianceAnalyticsResponse, compliance_analytics
+from .compliance_queue import compliance_observation_page
+from .compliance_catalogue import CATALOGUE_VERSION, evaluate_catalogue, catalogue_fields
+from .insurance_analytics import InsuranceAnalyticsResponse, insurance_analytics
+from .retrieval_errors import insurance_read_boundary
+from .compliance_reviews import (
+    INSPECTION_NOTE_PREFIX as _INSPECTION_NOTE_PREFIX,
+    compliance_review_payload as _compliance_review_payload,
+    effective_compliance_outcome as _effective_compliance_outcome,
+)
+from .insurance_agent import (
+    EXPOSURE_RULE_VERSION, REPORT_SCHEMA_VERSION, SEVERITY_RULE_VERSION,
+    FinancialInputs, SeverityEvidence,
+)
+from .insurance_service import (
+    build_insurance_observation_preview, build_unlinked_insurance_draft_preview,
+    decimal_to_string, validate_compliance_evaluation_link,
+)
 
 
 class ObservationRequest(BaseModel):
@@ -406,6 +435,10 @@ class AnalyticsAreaMetric(BaseModel):
     alert_status_counts: dict[str, int]
     unresolved_individual_alert_count: int
     safety_case_count: int
+    highest_observation_risk_score: Optional[int] = None
+    highest_observation_risk_band: Optional[str] = None
+    highest_observation_risk_provisional: bool = False
+    highest_risk_observation_ids: list[str] = Field(default_factory=list)
 
 
 class SafetyAnalyticsResponse(BaseModel):
@@ -431,6 +464,8 @@ class SafetyAnalyticsResponse(BaseModel):
     alert_status_counts: dict[str, int]
     all_unresolved_alert_count: int
     safety_case_count: int
+    zone_risk_summary_version: str
+    zone_risk_summary_methodology: str
     scope: dict[str, Any]
     metric_units: dict[str, str]
     zone_identifier_source: str = "work_area"
@@ -551,6 +586,7 @@ app = FastAPI(
     title="Agentic Construction Risk Intelligence Platform",
     version="0.1.0",
 )
+app.include_router(consolidated_reporting_router)
 
 
 def _alert_response(alert: Alert) -> AlertDetailResponse:
@@ -706,6 +742,10 @@ def _analytics_area_response(metric: Any) -> AnalyticsAreaMetric:
         alert_status_counts=metric.alert_status_counts,
         unresolved_individual_alert_count=metric.unresolved_individual_alert_count,
         safety_case_count=metric.safety_case_count,
+        highest_observation_risk_score=metric.highest_observation_risk_score,
+        highest_observation_risk_band=metric.highest_observation_risk_band,
+        highest_observation_risk_provisional=metric.highest_observation_risk_provisional,
+        highest_risk_observation_ids=list(metric.highest_risk_observation_ids),
     )
 
 
@@ -749,6 +789,8 @@ def _safety_analytics_response(analytics: SafetyAnalytics, *, start: datetime | 
         alert_status_counts=analytics.alert_status_counts,
         all_unresolved_alert_count=analytics.all_unresolved_alert_count,
         safety_case_count=analytics.safety_case_count,
+        zone_risk_summary_version=analytics.zone_risk_summary_version,
+        zone_risk_summary_methodology=analytics.zone_risk_summary_methodology,
         scope={"start": start, "end": end, "interval": "[start,end)"},
         metric_units={
             "observations": "distinct observation_id with at least one supported detected hazard",
@@ -758,6 +800,9 @@ def _safety_analytics_response(analytics: SafetyAnalytics, *, start: datetime | 
             "safety_cases": "distinct observation_id with at least one persisted alert",
             "risk_level_distribution": "supported detected-hazard rows using latest stored completed band (legacy)",
             "overall_observation_risk_distribution": "distinct observation_id classified by Phase 8.1D maximum valid latest score",
+            "highest_observation_risk_score": "maximum Phase 8.1D overall risk score across distinct supported-finding observations in this work area",
+            "highest_risk_observation_ids": "distinct observation_id values tied at the maximum overall risk score",
+            "highest_observation_risk_provisional": "whether pending or incomplete observation assessments could change the highest work-area risk summary",
         },
     )
 
@@ -1281,6 +1326,9 @@ def create_assessments(
                 detected_hazards=detected_hazards,
                 assessments=assessments,
             )
+        except RiskInputError as err:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=f"Invalid risk input: {err}") from err
         except ValueError as err:
             raise HTTPException(status_code=409, detail=str(err)) from err
         except SQLAlchemyError as err:
@@ -1685,6 +1733,9 @@ async def create_image_assessments(
                     "image_submission": submission_context,
                 },
             )
+        except RiskInputError as err:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=f"Invalid risk input: {err}") from err
         except ValueError as err:
             existing = db.get(Observation, resolved_obs_id)
             if existing is not None:
@@ -1776,6 +1827,875 @@ class ObservationQueryResponse(BaseModel):
     assessment_counts: dict[str, int]
     observation_counts: dict[str, int]
     unfiltered_risk_total: int
+
+
+class CompliancePolicyResponse(BaseModel):
+    rule_id: str
+    name: str
+    category: str
+    requirement: str
+    related_hazard_type: Optional[str]
+    explicit_model_label: Optional[str]
+    required_components: Optional[list[str]]
+    evaluation_method: str
+    applicable_conditions: str
+    evidence_expectations: str
+    automatic_assessment_supported: bool
+    manual_inspection_required: bool
+    policy_version: str
+    operational: bool
+    configuration_status: Literal["verified", "unverified", "mixed", "not_configured", "unavailable"]
+    verified_assignment_count: int
+    unverified_assignment_count: int
+
+
+class WorkAreaPolicyAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    work_area: str = Field(min_length=1, max_length=255)
+    rule_id: str = Field(pattern=r"^C(00[1-9]|01[0-2])$")
+    applicability: Literal["applicable", "not_applicable"]
+    source_reference: str = Field(min_length=3, max_length=2000)
+    required_components: Optional[list[str]] = Field(default=None, max_length=20)
+
+    @field_validator("work_area", "source_reference")
+    @classmethod
+    def trim_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Value must not be blank")
+        return value
+
+    @field_validator("required_components")
+    @classmethod
+    def validate_components(cls, value: Optional[list[str]]) -> Optional[list[str]]:
+        if value is None:
+            return None
+        cleaned = [item.strip() for item in value if isinstance(item, str) and item.strip()]
+        if len(cleaned) != len(value) or not cleaned or len({item.casefold() for item in cleaned}) != len(cleaned):
+            raise ValueError("Required components must be non-empty, unique text values")
+        return cleaned
+
+
+class ComplianceSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class ComplianceReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    review_kind: Literal["decision", "positive_inspection", "manual_assessment"] = "decision"
+    compliance_status: Optional[Literal["COMPLIANT", "NON_COMPLIANT", "UNCERTAIN", "NOT_CHECKED"]] = None
+    decision: Optional[Literal["approved", "rejected", "more_evidence"]] = None
+    inspection_result: Optional[Literal["confirmed_present", "observed_absent", "inconclusive"]] = None
+    note: str = Field(min_length=3, max_length=4000)
+    evidence_reference: Optional[str] = Field(default=None, max_length=2000)
+
+    @field_validator("note", "evidence_reference")
+    @classmethod
+    def trim_review_text(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if isinstance(value, str) else value
+
+
+class InsuranceSeverityEvidenceRequest(BaseModel):
+    """Caller-attributed injury statement; clients cannot assert verification."""
+
+    model_config = ConfigDict(extra="forbid")
+    source_reference: str = Field(min_length=1, max_length=2000)
+    reported_severity: Literal["none_reported", "minor", "moderate", "serious", "fatal", "unknown"]
+
+    @field_validator("source_reference")
+    @classmethod
+    def trim_severity_reference(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("source_reference must not be blank")
+        return value
+
+
+class InsuranceFinancialInputRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    basis: Optional[Literal["recorded", "hypothetical"]] = None
+    source_reference: Optional[str] = Field(default=None, max_length=2000)
+    medical_cost: Optional[Decimal] = None
+    property_damage_cost: Optional[Decimal] = None
+    business_interruption_cost: Optional[Decimal] = None
+    other_cost: Optional[Decimal] = None
+
+    @field_validator("source_reference")
+    @classmethod
+    def trim_financial_reference(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("source_reference must not be blank")
+        return value
+
+
+class InsurancePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # Explicit caller reference, distinct from observation/alert IDs. It is not persisted.
+    incident_id: str = Field(min_length=1, max_length=255)
+    incident_occurred_at: Optional[datetime] = None
+    severity_evidence: list[InsuranceSeverityEvidenceRequest] = Field(default_factory=list, max_length=20)
+    financials: InsuranceFinancialInputRequest = Field(default_factory=InsuranceFinancialInputRequest)
+
+    @field_validator("incident_id")
+    @classmethod
+    def trim_incident_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("incident_id must not be blank")
+        return value
+
+    @field_validator("incident_occurred_at")
+    @classmethod
+    def require_aware_incident_time(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("incident_occurred_at must include a timezone")
+        return value
+
+
+class InsuranceDraftFieldsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    observation_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    incident_occurred_at: Optional[datetime] = None
+    severity_evidence: list[InsuranceSeverityEvidenceRequest] = Field(default_factory=list, max_length=20)
+    financials: InsuranceFinancialInputRequest = Field(default_factory=InsuranceFinancialInputRequest)
+
+    @field_validator("observation_id")
+    @classmethod
+    def trim_observation_reference(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("observation_id must not be blank")
+        return value
+
+    @field_validator("incident_occurred_at")
+    @classmethod
+    def require_aware_draft_time(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("incident_occurred_at must include a timezone")
+        return value
+
+
+class InsuranceDraftCreateRequest(InsuranceDraftFieldsRequest):
+    incident_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._:-]+$")
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+    @field_validator("incident_id")
+    @classmethod
+    def trim_insurance_incident_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("incident_id must not be blank")
+        return value
+
+
+class InsuranceDraftUpdateRequest(InsuranceDraftFieldsRequest):
+    expected_revision: int = Field(ge=1, strict=True)
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class InsuranceAssessmentSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_draft_revision: int = Field(ge=1, strict=True)
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+
+
+class InsuranceHumanReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
+    decision: Literal["reviewed", "more_information_required"]
+    note: str = Field(min_length=3, max_length=4000)
+    evidence_reference: Optional[str] = Field(default=None, max_length=2000)
+
+    @field_validator("note", "evidence_reference")
+    @classmethod
+    def trim_insurance_review_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("review text must not be blank")
+        return value
+
+
+class ComplianceChecklistResultResponse(BaseModel):
+    check_id: str
+    observation_id: str
+    detected_hazard_id: Optional[int]
+    rule_id: str
+    policy_version: str
+    result: Literal["Pass", "Violation", "Needs Review", "Not Applicable"]
+    applicability: Literal["applicable", "not_applicable", "unknown"]
+    reason: str
+    evidence_references: list[dict[str, Any]]
+    checked_at: datetime
+    review_required: bool
+    review_status: Literal["required", "not_required"]
+
+
+class ComplianceAlertReference(BaseModel):
+    alert_id: int
+    status: Literal["open", "acknowledged", "resolved", "dismissed"]
+
+
+class ComplianceChecklistResponse(BaseModel):
+    catalogue_evaluation: Optional[dict[str, Any]] = None
+    observation_id: str
+    observed_at: datetime
+    policy_version: str
+    preview_only: bool
+    checked_at: datetime
+    related_alerts: list[ComplianceAlertReference]
+    results: list[ComplianceChecklistResultResponse]
+    demo_ppe_screening: Optional[dict[str, Any]] = None
+    automatic_ppe_evaluation: Optional[dict[str, Any]] = None
+
+
+@app.get("/compliance/policies", response_model=list[CompliancePolicyResponse], dependencies=[Depends(get_current_user)])
+def get_compliance_policies(db: Optional[Session] = Depends(get_db)) -> list[CompliancePolicyResponse]:
+    """Return project-example policy definitions plus aggregate assignment state."""
+    assignment_counts: dict[str, list[int]] = {rule.rule_id: [0, 0] for rule in POLICY_CATALOG}
+    status = "unavailable"
+    if db is not None:
+        try:
+            rows = db.execute(select(WorkAreaPolicyAssignment).order_by(
+                WorkAreaPolicyAssignment.work_area_key, WorkAreaPolicyAssignment.rule_id,
+                WorkAreaPolicyAssignment.policy_version, WorkAreaPolicyAssignment.revision.desc(),
+            )).scalars().all()
+            latest: dict[tuple[str, str, str], WorkAreaPolicyAssignment] = {}
+            for row in rows:
+                if isinstance(row, WorkAreaPolicyAssignment):
+                    latest.setdefault((row.work_area_key, row.rule_id, row.policy_version), row)
+            for row in latest.values():
+                if row.policy_version == POLICY_VERSION and row.rule_id in assignment_counts:
+                    assignment_counts[row.rule_id][0 if row.verification_state == "verified" else 1] += 1
+            status = "available"
+        except SQLAlchemyError as error:
+            logger.error("Failed to load catalog assignment counts (%s)", type(error).__name__)
+            raise HTTPException(status_code=500, detail="Failed to load policy configuration status") from error
+    items = []
+    for item in policy_catalog():
+        verified, unverified = assignment_counts[item["rule_id"]]
+        configuration_status = "unavailable" if status == "unavailable" else (
+            "mixed" if verified and unverified else "verified" if verified else "unverified" if unverified else "not_configured"
+        )
+        items.append(CompliancePolicyResponse.model_validate({
+            **item, "configuration_status": configuration_status,
+            "verified_assignment_count": verified, "unverified_assignment_count": unverified,
+        }))
+    return items
+
+
+@app.get(
+    "/compliance/observations/{observation_id}/checklist",
+    response_model=ComplianceChecklistResponse,
+    dependencies=[Depends(get_current_user)],
+)
+def get_observation_compliance_checklist(
+    observation_id: str,
+    db: Optional[Session] = Depends(get_db),
+) -> ComplianceChecklistResponse:
+    """Evaluate the current catalog against one saved observation, read-only."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        observation = get_observation_record(db, observation_id=observation_id)
+        if observation is None:
+            raise HTTPException(status_code=404, detail="Observation not found")
+        alerts = list(db.execute(
+            select(Alert).where(Alert.observation_id == observation_id).order_by(Alert.alert_id)
+        ).scalars().all())
+        event = observation_to_event(
+            observation,
+            alerts,
+            evidence_availability=_observation_evidence(observation),
+        )
+        assignments = _latest_area_assignments(db, observation.work_area)
+        preview = check_compliance(
+            event, policies=POLICY_CATALOG,
+            site_context=_verified_policy_context(observation.work_area, assignments),
+        )
+        preview["demo_ppe_screening"] = screen_demo_ppe(event, checked_at=datetime.fromisoformat(preview["checked_at"]))
+        preview["catalogue_evaluation"] = evaluate_catalogue(event, assignments, checked_at=datetime.fromisoformat(preview["checked_at"]))
+        applicable_rules = [row.rule_id for row in assignments if row.verification_state == "verified" and row.applicability == "applicable"]
+        preview["automatic_ppe_evaluation"] = evaluate_automatic_ppe(
+            event, checked_at=datetime.fromisoformat(preview["checked_at"]),
+            applicable_rule_ids=applicable_rules,
+        )
+        return ComplianceChecklistResponse.model_validate(preview)
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Stored observation data is incomplete for checklist preview") from error
+    except SQLAlchemyError as error:
+        logger.error("Failed to build compliance preview (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to build compliance checklist preview") from error
+
+
+def _work_area_key(value: str | None) -> str:
+    return " ".join(value.split()).casefold() if isinstance(value, str) else ""
+
+
+def _assignment_payload(row: WorkAreaPolicyAssignment) -> dict[str, Any]:
+    return {
+        "assignment_id": row.assignment_id, "work_area": row.work_area,
+        "rule_id": row.rule_id, "policy_version": row.policy_version,
+        "applicability": row.applicability, "source_reference": row.source_reference,
+        "required_components": row.required_components, "revision": row.revision,
+        "supersedes_assignment_id": row.supersedes_assignment_id,
+        "configured_by_user_id": row.configured_by_user_id,
+        "configured_at": row.configured_at, "verification_state": row.verification_state,
+        "verified_by_user_id": row.verified_by_user_id, "verified_at": row.verified_at,
+        "applicability_state": ("Unverified" if row.verification_state != "verified" else
+                                "Applicable" if row.applicability == "applicable" else "Non-applicable"),
+    }
+
+
+def _latest_area_assignments(db: Session, work_area: str | None) -> list[WorkAreaPolicyAssignment]:
+    key = _work_area_key(work_area)
+    if not key:
+        return []
+    rows = db.execute(
+        select(WorkAreaPolicyAssignment).where(WorkAreaPolicyAssignment.work_area_key == key)
+        .order_by(WorkAreaPolicyAssignment.revision.desc(), WorkAreaPolicyAssignment.assignment_id.desc())
+    ).scalars().all()
+    latest: dict[tuple[str, str], WorkAreaPolicyAssignment] = {}
+    for row in rows:
+        if not isinstance(row, WorkAreaPolicyAssignment):
+            continue
+        identity = (row.rule_id, row.policy_version)
+        latest.setdefault(identity, row)
+    return list(latest.values())
+
+
+def _verified_policy_context(work_area: str | None, rows: list[WorkAreaPolicyAssignment]) -> dict[str, Any] | None:
+    key = _work_area_key(work_area)
+    if not key:
+        return None
+    assignments = {
+        row.rule_id: _assignment_payload(row)
+        for row in rows if row.verification_state == "verified" and row.policy_version == POLICY_VERSION
+    }
+    return {"verified_assignments_by_work_area": {work_area: assignments}}
+
+
+def _saved_evaluation_payload(db: Session, evaluation: ComplianceEvaluation) -> dict[str, Any]:
+    results = db.execute(
+        select(ComplianceEvaluationResult).where(ComplianceEvaluationResult.evaluation_id == evaluation.evaluation_id)
+        .order_by(ComplianceEvaluationResult.evaluation_result_id)
+    ).scalars().all()
+    result_ids = [item.evaluation_result_id for item in results]
+    reviews = db.execute(
+        select(ComplianceReview).where(ComplianceReview.evaluation_result_id.in_(result_ids))
+        .order_by(ComplianceReview.created_at, ComplianceReview.review_id)
+    ).scalars().all() if result_ids else []
+    by_result: dict[int, list[dict[str, Any]]] = {}
+    for review in reviews:
+        by_result.setdefault(review.evaluation_result_id, []).append(_compliance_review_payload(review))
+    result_payloads = []
+    for item in results:
+        history = by_result.get(item.evaluation_result_id, [])
+        result_payload = {
+            "evaluation_result_id": item.evaluation_result_id, "rule_id": item.rule_id,
+            "policy_version": item.policy_version, "check_id": item.check_id,
+            "result": item.result, "review_required": item.review_required,
+            "snapshot": item.snapshot, "review_history": history,
+        }
+        if item.policy_version == AUTOMATIC_PPE_RULE_VERSION:
+            result_payload["effective_outcome"] = _effective_compliance_outcome(item.snapshot, history)
+        elif item.policy_version == CATALOGUE_VERSION:
+            result_payload.update(catalogue_fields(item.snapshot, history))
+        result_payloads.append(result_payload)
+    return {
+        "evaluation_id": str(evaluation.evaluation_id), "observation_id": evaluation.observation_id,
+        "work_area": evaluation.work_area, "policy_version": evaluation.policy_version,
+        "evaluation_status": evaluation.evaluation_status, "evaluated_at": evaluation.evaluated_at,
+        "created_by_user_id": evaluation.created_by_user_id,
+        "event_snapshot": evaluation.event_snapshot,
+        "results": result_payloads,
+    }
+
+
+@app.get("/compliance/work-area-policies", dependencies=[Depends(require_safety_manager)])
+def list_work_area_policy_assignments(work_area: Optional[str] = None, db: Optional[Session] = Depends(get_db)) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        if work_area:
+            rows = _latest_area_assignments(db, work_area)
+        else:
+            all_rows = db.execute(select(WorkAreaPolicyAssignment).order_by(
+                WorkAreaPolicyAssignment.work_area_key, WorkAreaPolicyAssignment.revision.desc(),
+                WorkAreaPolicyAssignment.assignment_id.desc(),
+            )).scalars().all()
+            latest: dict[tuple[str, str, str], WorkAreaPolicyAssignment] = {}
+            for row in all_rows:
+                if isinstance(row, WorkAreaPolicyAssignment):
+                    latest.setdefault((row.work_area_key, row.rule_id, row.policy_version), row)
+            rows = list(latest.values())
+        return {"items": [_assignment_payload(row) for row in rows], "total": len(rows)}
+    except SQLAlchemyError as error:
+        raise HTTPException(status_code=500, detail="Failed to load work-area policy assignments") from error
+
+
+@app.post("/compliance/work-area-policies", status_code=201)
+def configure_work_area_policy(
+    request: WorkAreaPolicyAssignmentRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    rule = next((item for item in POLICY_CATALOG if item.rule_id == request.rule_id), None)
+    if rule is None:
+        raise HTTPException(status_code=422, detail="Unsupported policy rule")
+    if request.rule_id != "C002" and request.required_components is not None:
+        raise HTTPException(status_code=422, detail="Required component lists are supported only for C002")
+    key = _work_area_key(request.work_area)
+    if len(key) > 255:
+        raise HTTPException(status_code=422, detail="Work-area reference is too long")
+    if key in {"unknown", "unspecified", "unassigned work area"}:
+        raise HTTPException(status_code=422, detail="An unknown or unassigned work-area placeholder cannot receive a policy assignment")
+    try:
+        known_areas = db.execute(select(Observation.work_area).where(Observation.work_area.is_not(None)).distinct()).scalars().all()
+        canonical_area = next((area for area in known_areas if isinstance(area, str) and _work_area_key(area) == key), None)
+        if canonical_area is None:
+            raise HTTPException(status_code=422, detail="Work area must match a saved observation work area")
+        previous = _latest_area_assignments(db, canonical_area)
+        prior = next((row for row in previous if row.rule_id == request.rule_id and row.policy_version == POLICY_VERSION), None)
+        if prior is not None and (
+            prior.applicability == request.applicability
+            and prior.source_reference == request.source_reference
+            and prior.required_components == request.required_components
+        ):
+            # Identical retries do not create a new configuration revision or
+            # accidentally reset a verified assignment to unverified.
+            return _assignment_payload(prior)
+        row = WorkAreaPolicyAssignment(
+            work_area=canonical_area, work_area_key=key, rule_id=request.rule_id,
+            policy_version=POLICY_VERSION, applicability=request.applicability,
+            source_reference=request.source_reference,
+            required_components=request.required_components,
+            revision=(prior.revision + 1) if prior else 1,
+            supersedes_assignment_id=prior.assignment_id if prior else None,
+            configured_by_user_id=actor.user_id, verification_state="unverified",
+        )
+        db.add(row)
+        db.flush()
+        return _assignment_payload(row)
+    except HTTPException:
+        raise
+    except SQLAlchemyError as error:
+        logger.error("Failed to configure work-area policy (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to configure work-area policy") from error
+
+
+@app.get("/compliance/work-area-policies/{assignment_id}/history", dependencies=[Depends(require_safety_manager)])
+def get_work_area_policy_history(assignment_id: int, db: Optional[Session] = Depends(get_db)) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    target = db.get(WorkAreaPolicyAssignment, assignment_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Policy assignment not found")
+    rows = db.execute(select(WorkAreaPolicyAssignment).where(
+        WorkAreaPolicyAssignment.work_area_key == target.work_area_key,
+        WorkAreaPolicyAssignment.rule_id == target.rule_id,
+        WorkAreaPolicyAssignment.policy_version == target.policy_version,
+    ).order_by(WorkAreaPolicyAssignment.revision)).scalars().all()
+    return {"items": [_assignment_payload(row) for row in rows], "total": len(rows)}
+
+
+@app.post("/compliance/work-area-policies/{assignment_id}/verify")
+def verify_work_area_policy_assignment(
+    assignment_id: int,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    current = db.get(WorkAreaPolicyAssignment, assignment_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Policy assignment not found")
+    latest = _latest_area_assignments(db, current.work_area)
+    current_pair = next((row for row in latest if row.rule_id == current.rule_id and row.policy_version == current.policy_version), None)
+    if current_pair is not None and current_pair.verification_state == "verified" and current_pair.supersedes_assignment_id == current.assignment_id:
+        return _assignment_payload(current_pair)
+    if not any(row.assignment_id == current.assignment_id for row in latest):
+        raise HTTPException(status_code=409, detail="A newer assignment exists; verify the current revision")
+    if current.verification_state == "verified":
+        return _assignment_payload(current)
+    verified = WorkAreaPolicyAssignment(
+        work_area=current.work_area, work_area_key=current.work_area_key,
+        rule_id=current.rule_id, policy_version=current.policy_version,
+        applicability=current.applicability, source_reference=current.source_reference,
+        required_components=current.required_components, revision=current.revision + 1,
+        supersedes_assignment_id=current.assignment_id, configured_by_user_id=current.configured_by_user_id,
+        verification_state="verified", verified_by_user_id=actor.user_id,
+        verified_at=datetime.now(timezone.utc),
+    )
+    db.add(verified)
+    try:
+        db.flush()
+    except SQLAlchemyError as error:
+        logger.error("Failed to verify work-area policy (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to verify work-area policy") from error
+    return _assignment_payload(verified)
+
+
+@app.post("/compliance/work-area-policies/{assignment_id}/unverify")
+def unverify_work_area_policy_assignment(
+    assignment_id: int, actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(503, detail="Database is not configured")
+    current = db.get(WorkAreaPolicyAssignment, assignment_id)
+    if current is None:
+        raise HTTPException(404, detail="Policy assignment not found")
+    latest = next((row for row in _latest_area_assignments(db, current.work_area)
+                   if row.rule_id == current.rule_id and row.policy_version == current.policy_version), None)
+    if latest is None or latest.assignment_id != current.assignment_id:
+        if latest is not None and latest.supersedes_assignment_id == current.assignment_id and latest.verification_state == "unverified":
+            return _assignment_payload(latest)
+        raise HTTPException(409, detail="A newer assignment exists; use the current revision")
+    if current.verification_state == "unverified":
+        return _assignment_payload(current)
+    row = WorkAreaPolicyAssignment(
+        work_area=current.work_area, work_area_key=current.work_area_key, rule_id=current.rule_id,
+        policy_version=current.policy_version, applicability=current.applicability,
+        source_reference=current.source_reference, required_components=current.required_components,
+        revision=current.revision + 1, supersedes_assignment_id=current.assignment_id,
+        configured_by_user_id=actor.user_id, verification_state="unverified",
+    )
+    db.add(row)
+    db.flush()
+    return _assignment_payload(row)
+
+
+@app.post("/compliance/observations/{observation_id}/evaluations", status_code=201)
+def save_observation_compliance_evaluation(
+    observation_id: str,
+    request: ComplianceSaveRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    request_fingerprint = hashlib.sha256(observation_id.encode("utf-8")).hexdigest()
+    existing = db.execute(select(ComplianceEvaluation).where(
+        ComplianceEvaluation.created_by_user_id == actor.user_id,
+        ComplianceEvaluation.idempotency_key == request.idempotency_key,
+    )).scalar_one_or_none()
+    if existing is not None:
+        if existing.request_fingerprint != request_fingerprint:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for a different observation")
+        return _saved_evaluation_payload(db, existing)
+    try:
+        observation = get_observation_record(db, observation_id=observation_id)
+        if observation is None:
+            raise HTTPException(status_code=404, detail="Observation not found")
+        alerts = list(db.execute(select(Alert).where(Alert.observation_id == observation_id).order_by(Alert.alert_id)).scalars().all())
+        event = observation_to_event(observation, alerts, evidence_availability=_observation_evidence(observation))
+        assignments = _latest_area_assignments(db, observation.work_area)
+        snapshot = evaluate_catalogue(event, assignments, checked_at=datetime.now(timezone.utc))
+        snapshot["preview_only"] = False
+        snapshot["evaluator"] = {"kind": "automated", "user_id": actor.user_id}
+        snapshot["work_area"] = observation.work_area
+        snapshot["event_snapshot"] = event
+        evaluation = ComplianceEvaluation(
+            observation_id=observation_id, work_area=observation.work_area,
+            policy_version=snapshot["policy_version"],
+            evaluation_status="needs_review" if any(item["review_required"] for item in snapshot["results"]) else "completed",
+            idempotency_key=request.idempotency_key, request_fingerprint=request_fingerprint,
+            created_by_user_id=actor.user_id,
+            event_snapshot=jsonable_encoder(snapshot),
+        )
+        db.add(evaluation)
+        db.flush()
+        for item in snapshot["results"]:
+            db.add(ComplianceEvaluationResult(
+                evaluation_id=evaluation.evaluation_id, rule_id=item["rule_id"],
+                policy_version=item["policy_version"], check_id=item["check_id"],
+                result=("Not Applicable" if item["applicability"] == "not_applicable" else
+                        {"COMPLIANT": "Pass", "NON_COMPLIANT": "Violation", "UNCERTAIN": "Needs Review"}[item["outcome"]]),
+                review_required=item["review_required"], snapshot=item,
+            ))
+        db.flush()
+        return _saved_evaluation_payload(db, evaluation)
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail="Stored observation data is incomplete for compliance evaluation") from error
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(ComplianceEvaluation).where(
+            ComplianceEvaluation.created_by_user_id == actor.user_id,
+            ComplianceEvaluation.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.request_fingerprint == request_fingerprint:
+            return _saved_evaluation_payload(db, duplicate)
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for a different observation") from error
+        logger.error("Failed to save compliance evaluation (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to save compliance evaluation") from error
+    except SQLAlchemyError as error:
+        logger.error("Failed to save compliance evaluation (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to save compliance evaluation") from error
+
+
+@app.get("/compliance/evaluations", dependencies=[Depends(require_safety_manager)])
+def list_compliance_evaluations(
+    observation_id: Optional[str] = None, evaluation_status: Optional[Literal["completed", "needs_review"]] = None,
+    limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    filters = []
+    if observation_id:
+        filters.append(ComplianceEvaluation.observation_id == observation_id)
+    if evaluation_status:
+        filters.append(ComplianceEvaluation.evaluation_status == evaluation_status)
+    total = db.execute(select(func.count()).select_from(ComplianceEvaluation).where(*filters)).scalar_one()
+    rows = db.execute(select(ComplianceEvaluation).where(*filters).order_by(
+        ComplianceEvaluation.evaluated_at.desc(), ComplianceEvaluation.evaluation_id.desc()
+    ).limit(limit).offset(offset)).scalars().all()
+    return {"items": [{"evaluation_id": str(row.evaluation_id), "observation_id": row.observation_id,
+                        "work_area": row.work_area, "policy_version": row.policy_version,
+                        "evaluation_status": row.evaluation_status, "evaluated_at": row.evaluated_at,
+                        "created_by_user_id": row.created_by_user_id} for row in rows],
+            "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/compliance/observations", dependencies=[Depends(require_safety_manager)])
+def get_compliance_observations(
+    observation_id: Optional[str] = None, work_area: Optional[str] = None,
+    start: Optional[datetime] = None, end: Optional[datetime] = None,
+    workflow: Literal["all", "not_checked", "evaluated", "reviewed"] = "all",
+    limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge=0),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(503, "Database is not configured")
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        raise HTTPException(422, "Date filters require a timezone")
+    if start is not None and end is not None and start >= end:
+        raise HTTPException(422, "start must precede end")
+    try:
+        page = compliance_observation_page(db, observation_id=observation_id, work_area=work_area,
+            start=start, end=end, workflow=workflow, limit=limit, offset=offset)
+        for item in page["items"]:
+            item["observation"] = ObservationDetailResponse.model_validate(item["observation"]).model_dump()
+        return page
+    except SQLAlchemyError as error:
+        raise HTTPException(500, "Compliance queue unavailable") from error
+
+
+@app.get("/compliance/analytics", response_model=ComplianceAnalyticsResponse, dependencies=[Depends(require_safety_manager)])
+def get_compliance_analytics(
+    work_area: Optional[str] = None, start: Optional[datetime] = None,
+    end: Optional[datetime] = None, db: Optional[Session] = Depends(get_db),
+):
+    if db is None:
+        raise HTTPException(503, "Database is not configured")
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        raise HTTPException(422, "Date filters require a timezone")
+    if start is not None and end is not None and start >= end:
+        raise HTTPException(422, "start must precede end")
+    try:
+        return compliance_analytics(db, work_area=work_area, start=start, end=end)
+    except SQLAlchemyError as error:
+        raise HTTPException(500, "Compliance analytics unavailable") from error
+
+
+@app.get("/compliance/overview", dependencies=[Depends(require_safety_manager)])
+def get_compliance_overview(db: Optional[Session] = Depends(get_db)) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    evaluation_count = db.execute(select(func.count()).select_from(ComplianceEvaluation)).scalar_one()
+    violation_count = db.execute(select(func.count()).select_from(ComplianceEvaluationResult).where(
+        ComplianceEvaluationResult.result == "Violation")).scalar_one()
+    needs_review_count = db.execute(select(func.count()).select_from(ComplianceEvaluationResult).where(
+        ComplianceEvaluationResult.result == "Needs Review")).scalar_one()
+    reviewed_ids = select(ComplianceReview.evaluation_result_id).distinct()
+    reviewed_count = db.execute(select(func.count()).select_from(reviewed_ids.subquery())).scalar_one()
+    pending_review_count = db.execute(select(func.count()).select_from(ComplianceEvaluationResult).where(
+        ComplianceEvaluationResult.review_required.is_(True),
+        ~ComplianceEvaluationResult.evaluation_result_id.in_(reviewed_ids),
+    )).scalar_one()
+    rows = db.execute(select(WorkAreaPolicyAssignment).order_by(
+        WorkAreaPolicyAssignment.work_area_key, WorkAreaPolicyAssignment.rule_id,
+        WorkAreaPolicyAssignment.policy_version, WorkAreaPolicyAssignment.revision.desc(),
+    )).scalars().all()
+    latest: dict[tuple[str, str, str], WorkAreaPolicyAssignment] = {}
+    for row in rows:
+        if isinstance(row, WorkAreaPolicyAssignment):
+            latest.setdefault((row.work_area_key, row.rule_id, row.policy_version), row)
+    return {
+        "verified_policy_assignment_count": sum(row.verification_state == "verified" for row in latest.values()),
+        "saved_evaluation_count": evaluation_count,
+        "violation_result_count": violation_count,
+        "needs_review_result_count": needs_review_count,
+        "reviewed_result_count": reviewed_count,
+        "review_pending_result_count": pending_review_count,
+        "counting_units": {
+            "policy_assignments": "latest verified work-area and policy-version assignment pairs",
+            "saved_evaluations": "persisted evaluation snapshots",
+            "result_counts": "per-policy results across saved evaluation snapshots",
+            "review_counts": "distinct persisted evaluation-result records",
+        },
+    }
+
+
+@app.get("/compliance/evaluations/{evaluation_id}", dependencies=[Depends(require_safety_manager)])
+def get_compliance_evaluation(evaluation_id: UUID, db: Optional[Session] = Depends(get_db)) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    evaluation = db.get(ComplianceEvaluation, evaluation_id)
+    if evaluation is None:
+        raise HTTPException(status_code=404, detail="Compliance evaluation not found")
+    return _saved_evaluation_payload(db, evaluation)
+
+
+@app.post("/compliance/evaluation-results/{evaluation_result_id}/reviews", status_code=201)
+def add_compliance_review(
+    evaluation_result_id: int,
+    request: ComplianceReviewRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    if not request.note.strip():
+        raise HTTPException(status_code=422, detail="A review or inspection note is required")
+    if request.review_kind != "manual_assessment" and request.compliance_status is not None:
+        raise HTTPException(422, detail="Compliance status requires a manual assessment")
+    if request.review_kind == "manual_assessment":
+        if request.compliance_status is None or request.decision is not None or request.inspection_result is not None:
+            raise HTTPException(422, detail="A manual assessment requires one compliance status only")
+        if request.compliance_status in {"COMPLIANT", "NON_COMPLIANT"} and not request.evidence_reference:
+            raise HTTPException(422, detail="A verified outcome requires a supporting evidence reference")
+        stored_decision, stored_note = "more_evidence", ""
+    elif request.review_kind == "decision":
+        if request.decision is None or request.inspection_result is not None:
+            raise HTTPException(status_code=422, detail="A decision review requires a decision and cannot include an inspection result")
+        if request.decision == "approved" and not request.evidence_reference:
+            raise HTTPException(status_code=422, detail="Confirming a violation requires an evidence reference")
+        stored_decision = request.decision
+        stored_note = request.note
+        if stored_note.startswith(_INSPECTION_NOTE_PREFIX):
+            raise HTTPException(422, detail="Reserved review metadata must use the authorized inspection workflow")
+    else:
+        if request.decision is not None or request.inspection_result is None:
+            raise HTTPException(status_code=422, detail="An inspection requires an inspection result and cannot include a decision")
+        if not request.evidence_reference or not request.evidence_reference.strip():
+            raise HTTPException(status_code=422, detail="An inspection requires a supporting evidence reference")
+        stored_decision = "more_evidence"  # Existing 0004 constraint; tagged note preserves inspection semantics.
+        stored_note = ""
+    result = db.get(ComplianceEvaluationResult, evaluation_result_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Compliance evaluation result not found")
+    if request.review_kind == "manual_assessment":
+        if result.policy_version != CATALOGUE_VERSION:
+            raise HTTPException(422, detail="Manual catalogue assessment requires a new twelve-policy evaluation; legacy records are unchanged")
+        snapshot = result.snapshot if isinstance(result.snapshot, dict) else {}
+        if snapshot.get("applicability") == "not_applicable":
+            raise HTTPException(422, detail="Non-applicable policies remain N/A; configure applicability and save a new evaluation first")
+        if request.compliance_status in {"COMPLIANT", "NON_COMPLIANT"} and snapshot.get("applicability") != "verified_applicable":
+            raise HTTPException(422, detail="Verify applicability and save a new evaluation before recording a definitive outcome")
+        if result.rule_id == "C002" and request.compliance_status == "COMPLIANT" and not snapshot.get("required_components"):
+            raise HTTPException(422, detail="PPE kit components must be configured before confirming compliance")
+        evaluation = db.get(ComplianceEvaluation, result.evaluation_id)
+        if evaluation is None:
+            raise HTTPException(404, detail="Saved compliance evaluation not found")
+        stored_note = _INSPECTION_NOTE_PREFIX + json.dumps({
+            "kind": "manual_assessment", "compliance_status": request.compliance_status,
+            "note": request.note, "observation_id": evaluation.observation_id,
+            "work_area": evaluation.work_area, "rule_id": result.rule_id, "policy_version": result.policy_version,
+        }, sort_keys=True, separators=(",", ":"))
+    if result.policy_version == CATALOGUE_VERSION and request.review_kind == "positive_inspection" and result.rule_id not in AUTOMATIC_PPE_RULE_IDS:
+        raise HTTPException(422, detail="Use manual assessment for policies without automatic PPE support")
+    if result.policy_version == AUTOMATIC_PPE_RULE_VERSION and result.rule_id not in AUTOMATIC_PPE_RULE_IDS:
+        raise HTTPException(status_code=422, detail="Inspection is supported only for C001, C003 and C004")
+    if not result.review_required:
+        raise HTTPException(status_code=409, detail="This saved result is not marked for human review")
+    if request.review_kind == "positive_inspection":
+        snapshot = result.snapshot if isinstance(result.snapshot, dict) else {}
+        if request.inspection_result == "confirmed_present":
+            if snapshot.get("applicability") != "verified_applicable":
+                raise HTTPException(status_code=422, detail="Positive inspection cannot establish compliance until applicability is verified")
+        evaluation = db.get(ComplianceEvaluation, result.evaluation_id)
+        if evaluation is None:
+            raise HTTPException(status_code=404, detail="Saved compliance evaluation not found")
+        stored_note = _INSPECTION_NOTE_PREFIX + json.dumps({
+            "kind": "positive_inspection", "inspection_result": request.inspection_result,
+            "note": request.note.strip(), "observation_id": evaluation.observation_id,
+            "work_area": evaluation.work_area, "rule_id": result.rule_id,
+            "policy_version": result.policy_version,
+        }, sort_keys=True, separators=(",", ":"))
+    if request.review_kind == "decision":
+        fingerprint_source = f"{evaluation_result_id}\0{stored_decision}\0{request.note.strip()}\0{request.evidence_reference.strip() if request.evidence_reference else ''}"
+    else:
+        fingerprint_source = json.dumps({
+            "evaluation_result_id": evaluation_result_id, "review_kind": request.review_kind,
+            "inspection_result": request.inspection_result, "note": request.note.strip(),
+            **({"compliance_status": request.compliance_status} if request.review_kind == "manual_assessment" else {}),
+            "evidence_reference": request.evidence_reference.strip() if request.evidence_reference else None,
+        }, sort_keys=True)
+    request_fingerprint = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()
+    prior = db.execute(select(ComplianceReview).where(
+        ComplianceReview.reviewer_user_id == actor.user_id,
+        ComplianceReview.idempotency_key == request.idempotency_key,
+    )).scalar_one_or_none()
+    if prior is not None:
+        if prior.request_fingerprint != request_fingerprint:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for a different review")
+        return _compliance_review_payload(prior)
+    review = ComplianceReview(
+        evaluation_result_id=evaluation_result_id, reviewer_user_id=actor.user_id,
+        decision=stored_decision, note=stored_note,
+        evidence_reference=request.evidence_reference.strip() if request.evidence_reference else None,
+        idempotency_key=request.idempotency_key,
+        request_fingerprint=request_fingerprint,
+    )
+    db.add(review)
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(ComplianceReview).where(
+            ComplianceReview.reviewer_user_id == actor.user_id,
+            ComplianceReview.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.request_fingerprint == request_fingerprint:
+            return _compliance_review_payload(duplicate)
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="Idempotency key was already used for a different review") from error
+        logger.error("Failed to record compliance review (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to record compliance review") from error
+    except SQLAlchemyError as error:
+        logger.error("Failed to record compliance review (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to record compliance review") from error
+    return _compliance_review_payload(review)
+
+
+@app.get("/compliance/evaluation-results/{evaluation_result_id}/reviews", dependencies=[Depends(require_safety_manager)])
+def list_compliance_reviews(evaluation_result_id: int, db: Optional[Session] = Depends(get_db)) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    if db.get(ComplianceEvaluationResult, evaluation_result_id) is None:
+        raise HTTPException(status_code=404, detail="Compliance evaluation result not found")
+    rows = db.execute(select(ComplianceReview).where(
+        ComplianceReview.evaluation_result_id == evaluation_result_id
+    ).order_by(ComplianceReview.created_at, ComplianceReview.review_id)).scalars().all()
+    return {"items": [_compliance_review_payload(row) for row in rows], "total": len(rows)}
 
 
 @app.get("/assessments/{assessment_id}", response_model=AssessmentContextResponse, dependencies=[Depends(get_current_user)])
@@ -2206,3 +3126,781 @@ async def experimental_safety_detect(
         is_risk_assessed=is_risk_assessed,
         status_note=status_note,
     )
+
+
+@app.post(
+    "/insurance/observations/{observation_id}/preview",
+    dependencies=[Depends(require_safety_manager)],
+)
+def preview_insurance_report_for_observation(
+    observation_id: str,
+    request: InsurancePreviewRequest,
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Build a transient insurance preview without creating or changing records."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    if request.incident_id == observation_id:
+        raise HTTPException(status_code=422, detail="incident_id must be distinct from observation_id")
+    try:
+        financials = FinancialInputs(
+            currency=request.financials.currency,
+            basis=request.financials.basis,
+            source_reference=request.financials.source_reference,
+            medical_cost=request.financials.medical_cost,
+            property_damage_cost=request.financials.property_damage_cost,
+            business_interruption_cost=request.financials.business_interruption_cost,
+            other_cost=request.financials.other_cost,
+        )
+        severity_evidence = tuple(
+            SeverityEvidence(
+                reference=item.source_reference,
+                reported_severity=item.reported_severity,
+                # Verification cannot be asserted through this preview endpoint.
+                verified=False,
+            )
+            for item in request.severity_evidence
+        )
+        preview = build_insurance_observation_preview(
+            db,
+            observation_id=observation_id,
+            incident_id=request.incident_id,
+            incident_occurred_at=request.incident_occurred_at,
+            severity_evidence=severity_evidence,
+            financials=financials,
+        )
+        if preview is None:
+            raise HTTPException(status_code=404, detail="Observation not found")
+        return jsonable_encoder(decimal_to_string(preview))
+    except HTTPException:
+        raise
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except SQLAlchemyError as error:
+        logger.error("Failed to assemble insurance preview (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to assemble insurance preview") from error
+
+
+def _insurance_financial_inputs(values: InsuranceFinancialInputRequest | dict[str, Any]) -> FinancialInputs:
+    if isinstance(values, InsuranceFinancialInputRequest):
+        data = values.model_dump()
+    else:
+        data = dict(values)
+    for field_name in ("medical_cost", "property_damage_cost", "business_interruption_cost", "other_cost"):
+        value = data.get(field_name)
+        data[field_name] = Decimal(str(value)) if value is not None else None
+    return FinancialInputs(**data)
+
+
+def _insurance_severity_evidence(values: list[InsuranceSeverityEvidenceRequest] | list[dict[str, Any]]) -> tuple[SeverityEvidence, ...]:
+    return tuple(
+        SeverityEvidence(
+            reference=item.source_reference if isinstance(item, InsuranceSeverityEvidenceRequest) else item["source_reference"],
+            reported_severity=item.reported_severity if isinstance(item, InsuranceSeverityEvidenceRequest) else item["reported_severity"],
+            verified=False,
+        )
+        for item in values
+    )
+
+
+def _insurance_draft_values(request: InsuranceDraftFieldsRequest) -> dict[str, Any]:
+    financials = _insurance_financial_inputs(request.financials)
+    return {
+        "observation_id": request.observation_id,
+        "occurred_at": request.incident_occurred_at,
+        "severity_evidence": [
+            {"source_reference": item.source_reference, "reported_severity": item.reported_severity}
+            for item in request.severity_evidence
+        ],
+        "financial_inputs": {
+            "currency": financials.currency,
+            "basis": financials.basis,
+            "source_reference": financials.source_reference,
+            "medical_cost": format(financials.medical_cost, "f") if financials.medical_cost is not None else None,
+            "property_damage_cost": format(financials.property_damage_cost, "f") if financials.property_damage_cost is not None else None,
+            "business_interruption_cost": format(financials.business_interruption_cost, "f") if financials.business_interruption_cost is not None else None,
+            "other_cost": format(financials.other_cost, "f") if financials.other_cost is not None else None,
+        },
+    }
+
+
+def _insurance_draft_snapshot(incident_id: str, values: dict[str, Any]) -> dict[str, Any]:
+    occurred_at = values["occurred_at"]
+    if occurred_at is not None and (occurred_at.tzinfo is None or occurred_at.utcoffset() is None):
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+    return {
+        "incident_id": incident_id,
+        "observation_id": values["observation_id"],
+        "incident_occurred_at": occurred_at.isoformat() if occurred_at else None,
+        "severity_evidence": values["severity_evidence"],
+        "financials": values["financial_inputs"],
+    }
+
+
+def _insurance_draft_payload(draft: InsuranceIncidentDraft) -> dict[str, Any]:
+    return {
+        "incident_id": draft.incident_id,
+        "observation_id": draft.observation_id,
+        "incident_occurred_at": draft.occurred_at,
+        "draft_revision": draft.draft_revision,
+        "severity_evidence": draft.severity_evidence,
+        "financials": decimal_to_string(draft.financial_inputs),
+        "created_by_user_id": draft.created_by_user_id,
+        "updated_by_user_id": draft.updated_by_user_id,
+        "created_at": draft.created_at,
+        "updated_at": draft.updated_at,
+    }
+
+
+def _insurance_revision_payload(revision: InsuranceIncidentDraftRevision) -> dict[str, Any]:
+    return {
+        "draft_revision_id": revision.draft_revision_id,
+        "incident_id": revision.incident_id,
+        "revision_number": revision.revision_number,
+        "mutation_type": revision.mutation_type,
+        "actor_user_id": revision.actor_user_id,
+        "idempotency_key": revision.idempotency_key,
+        "draft_snapshot": revision.draft_snapshot,
+        "created_at": revision.created_at,
+    }
+
+
+def _insurance_assessment_payload(
+    assessment: InsuranceAssessmentSnapshot,
+    reviews: list[InsuranceHumanReview] | None = None,
+) -> dict[str, Any]:
+    return {
+        "assessment_id": str(assessment.assessment_id),
+        "incident_id": assessment.incident_id,
+        "assessment_version": assessment.assessment_version,
+        "draft_revision_number": assessment.draft_revision_number,
+        "observation_id": assessment.observation_id,
+        "compliance_evaluation_id": str(assessment.compliance_evaluation_id) if assessment.compliance_evaluation_id else None,
+        "report_schema_version": assessment.report_schema_version,
+        "severity_rule_version": assessment.severity_rule_version,
+        "exposure_rule_version": assessment.exposure_rule_version,
+        "input_snapshot": assessment.input_snapshot,
+        "report_snapshot": assessment.report_snapshot,
+        "source_references": assessment.source_references,
+        "created_by_user_id": assessment.created_by_user_id,
+        "created_at": assessment.created_at,
+        "review_history": [_insurance_review_payload(item) for item in (reviews or [])],
+    }
+
+
+def _insurance_review_payload(review: InsuranceHumanReview) -> dict[str, Any]:
+    return {
+        "review_id": review.review_id,
+        "assessment_id": str(review.assessment_id),
+        "reviewer_user_id": review.reviewer_user_id,
+        "decision": review.decision,
+        "note": review.note,
+        "evidence_reference": review.evidence_reference,
+        "idempotency_key": review.idempotency_key,
+        "created_at": review.created_at,
+    }
+
+
+def _ensure_insurance_draft_access(draft: InsuranceIncidentDraft, actor: UserAccount) -> None:
+    if actor.role != "admin" and actor.user_id != draft.created_by_user_id:
+        raise HTTPException(status_code=403, detail="Insurance incident draft access denied")
+
+
+def _insurance_request_fingerprint(payload: dict[str, Any]) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+@app.post("/insurance/incidents", status_code=201)
+def create_insurance_incident_draft(
+    request: InsuranceDraftCreateRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Create an editable draft; retry keys and stable IDs never overwrite it."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    if request.incident_id == request.observation_id:
+        raise HTTPException(status_code=422, detail="incident_id must be distinct from observation_id")
+    try:
+        values = _insurance_draft_values(request)
+        if request.observation_id and db.get(Observation, request.observation_id) is None:
+            raise HTTPException(status_code=404, detail="Observation not found")
+        snapshot = _insurance_draft_snapshot(request.incident_id, values)
+        fingerprint = _insurance_request_fingerprint(snapshot)
+        previous = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.actor_user_id == actor.user_id,
+            InsuranceIncidentDraftRevision.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if previous is not None:
+            if previous.incident_id != request.incident_id or previous.request_fingerprint != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for different draft input")
+            return _insurance_revision_payload(previous)
+        if db.get(InsuranceIncidentDraft, request.incident_id) is not None:
+            raise HTTPException(status_code=409, detail="Incident ID already exists; use the revision-checked draft update endpoint")
+        draft = InsuranceIncidentDraft(
+            incident_id=request.incident_id,
+            observation_id=values["observation_id"],
+            occurred_at=values["occurred_at"],
+            draft_revision=1,
+            severity_evidence=values["severity_evidence"],
+            financial_inputs=values["financial_inputs"],
+            created_by_user_id=actor.user_id,
+            updated_by_user_id=actor.user_id,
+        )
+        db.add(draft)
+        db.flush()
+        revision = InsuranceIncidentDraftRevision(
+            incident_id=request.incident_id,
+            revision_number=1,
+            mutation_type="created",
+            actor_user_id=actor.user_id,
+            idempotency_key=request.idempotency_key,
+            request_fingerprint=fingerprint,
+            draft_snapshot=snapshot,
+        )
+        db.add(revision)
+        db.flush()
+        return _insurance_revision_payload(revision)
+    except HTTPException:
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.actor_user_id == actor.user_id,
+            InsuranceIncidentDraftRevision.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.incident_id == request.incident_id and duplicate.request_fingerprint == _insurance_request_fingerprint(_insurance_draft_snapshot(request.incident_id, _insurance_draft_values(request))):
+            return _insurance_revision_payload(duplicate)
+        raise HTTPException(status_code=409, detail="Incident ID or idempotency key conflicts with an existing draft") from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Failed to create insurance incident draft (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to create insurance incident draft") from error
+
+
+@app.put("/insurance/incidents/{incident_id}/draft")
+def update_insurance_incident_draft(
+    incident_id: str,
+    request: InsuranceDraftUpdateRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Replace editable draft inputs only at the caller's expected revision."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        values = _insurance_draft_values(request)
+        snapshot = _insurance_draft_snapshot(incident_id, values)
+        fingerprint = _insurance_request_fingerprint({**snapshot, "expected_revision": request.expected_revision})
+        previous = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.actor_user_id == actor.user_id,
+            InsuranceIncidentDraftRevision.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if previous is not None:
+            if previous.incident_id != incident_id or previous.request_fingerprint != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for different draft input")
+            return _insurance_revision_payload(previous)
+        draft = db.execute(select(InsuranceIncidentDraft).where(
+            InsuranceIncidentDraft.incident_id == incident_id,
+        ).with_for_update()).scalar_one_or_none()
+        if draft is None:
+            raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+        _ensure_insurance_draft_access(draft, actor)
+        # A concurrent identical request may have committed while this request
+        # waited for the row lock. Recheck before reporting a stale revision.
+        previous = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.actor_user_id == actor.user_id,
+            InsuranceIncidentDraftRevision.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if previous is not None:
+            if previous.incident_id != incident_id or previous.request_fingerprint != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for different draft input")
+            return _insurance_revision_payload(previous)
+        if request.observation_id == incident_id:
+            raise HTTPException(status_code=422, detail="incident_id must be distinct from observation_id")
+        if request.observation_id and db.get(Observation, request.observation_id) is None:
+            raise HTTPException(status_code=404, detail="Observation not found")
+        if draft.draft_revision != request.expected_revision:
+            raise HTTPException(status_code=409, detail="Draft revision changed; reload before updating")
+        next_revision = draft.draft_revision + 1
+        draft.observation_id = values["observation_id"]
+        draft.occurred_at = values["occurred_at"]
+        draft.severity_evidence = values["severity_evidence"]
+        draft.financial_inputs = values["financial_inputs"]
+        draft.draft_revision = next_revision
+        draft.updated_by_user_id = actor.user_id
+        draft.updated_at = datetime.now(timezone.utc)
+        revision = InsuranceIncidentDraftRevision(
+            incident_id=incident_id,
+            revision_number=next_revision,
+            mutation_type="updated",
+            actor_user_id=actor.user_id,
+            idempotency_key=request.idempotency_key,
+            request_fingerprint=fingerprint,
+            draft_snapshot=snapshot,
+        )
+        db.add(revision)
+        db.flush()
+        return _insurance_revision_payload(revision)
+    except HTTPException:
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.actor_user_id == actor.user_id,
+            InsuranceIncidentDraftRevision.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.incident_id == incident_id and duplicate.request_fingerprint == fingerprint:
+            return _insurance_revision_payload(duplicate)
+        raise HTTPException(status_code=409, detail="Draft revision or idempotency key conflicts with an existing record") from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Failed to update insurance incident draft (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to update insurance incident draft") from error
+
+
+@app.get("/insurance/analytics", response_model=InsuranceAnalyticsResponse)
+@insurance_read_boundary
+def get_insurance_analytics(
+    work_area: Optional[str] = None, start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+):
+    if db is None:
+        raise HTTPException(503, "Database is not configured")
+    if any(value is not None and value.utcoffset() is None for value in (start, end)):
+        raise HTTPException(422, "Date filters require a timezone")
+    if start is not None and end is not None and start >= end:
+        raise HTTPException(422, "start must precede end")
+    return InsuranceAnalyticsResponse.model_validate(
+        insurance_analytics(db, actor, work_area=work_area, start=start, end=end)
+    )
+
+
+@app.get("/insurance/incidents")
+@insurance_read_boundary
+def list_insurance_incident_drafts(
+    q: Optional[str] = Query(default=None, max_length=128),
+    observation_id: Optional[str] = Query(default=None, max_length=255),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Discover only owned drafts, or all drafts for an Administrator."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    conditions = []
+    if actor.role != "admin":
+        conditions.append(InsuranceIncidentDraft.created_by_user_id == actor.user_id)
+    if q and q.strip():
+        conditions.append(func.lower(InsuranceIncidentDraft.incident_id).contains(q.strip().lower(), autoescape=True))
+    if observation_id is not None:
+        conditions.append(InsuranceIncidentDraft.observation_id == observation_id)
+    total = db.scalar(select(func.count()).select_from(InsuranceIncidentDraft).where(*conditions)) or 0
+    rows = db.execute(select(InsuranceIncidentDraft).where(*conditions)
+                      .order_by(InsuranceIncidentDraft.updated_at.desc(), InsuranceIncidentDraft.incident_id)
+                      .limit(limit).offset(offset)).scalars().all()
+    return {"items": [_insurance_draft_payload(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/insurance/incidents/{incident_id}", dependencies=[Depends(require_safety_manager)])
+@insurance_read_boundary
+def get_insurance_incident_draft(
+    incident_id: str,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    draft = db.get(InsuranceIncidentDraft, incident_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+    _ensure_insurance_draft_access(draft, actor)
+    return _insurance_draft_payload(draft)
+
+
+@app.get("/insurance/incidents/{incident_id}/draft-revisions", dependencies=[Depends(require_safety_manager)])
+@insurance_read_boundary
+def list_insurance_draft_revisions(
+    incident_id: str,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+    limit: Optional[int] = Query(default=None, ge=1, le=100),
+    before: Optional[int] = Query(default=None, ge=1, le=2147483647),
+) -> dict[str, Any]:
+    """Omitting both page parameters retains the complete ascending legacy history."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    draft = db.get(InsuranceIncidentDraft, incident_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+    _ensure_insurance_draft_access(draft, actor)
+    if limit is not None or before is not None:
+        page_limit = limit if limit is not None else 20
+        statement = select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.incident_id == incident_id,
+        )
+        if before is not None:
+            statement = statement.where(InsuranceIncidentDraftRevision.revision_number < before)
+        rows = db.execute(statement.order_by(
+            InsuranceIncidentDraftRevision.revision_number.desc(),
+        ).limit(page_limit + 1)).scalars().all()
+        has_more = len(rows) > page_limit
+        page = rows[:page_limit]
+        return {
+            "items": [_insurance_revision_payload(item) for item in page],
+            "limit": page_limit,
+            "has_more": has_more,
+            "next_before": page[-1].revision_number if has_more else None,
+        }
+    rows = db.execute(select(InsuranceIncidentDraftRevision).where(
+        InsuranceIncidentDraftRevision.incident_id == incident_id,
+    ).order_by(InsuranceIncidentDraftRevision.revision_number)).scalars().all()
+    return {"items": [_insurance_revision_payload(item) for item in rows], "total": len(rows)}
+
+
+def _insurance_preview_for_draft(db: Session, draft: InsuranceIncidentDraft) -> dict[str, Any]:
+    evidence = _insurance_severity_evidence(draft.severity_evidence)
+    financials = _insurance_financial_inputs(draft.financial_inputs)
+    occurred_at = draft.occurred_at
+    # SQLite drops timezone metadata for DateTime(timezone=True); persisted aware
+    # values are interpreted as UTC in isolated tests, matching the app convention.
+    if occurred_at is not None and (occurred_at.tzinfo is None or occurred_at.utcoffset() is None):
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+    if draft.observation_id:
+        preview = build_insurance_observation_preview(
+            db,
+            observation_id=draft.observation_id,
+            incident_id=draft.incident_id,
+            incident_occurred_at=occurred_at,
+            severity_evidence=evidence,
+            financials=financials,
+        )
+        if preview is None:
+            raise HTTPException(status_code=404, detail="Linked observation not found")
+        return preview
+    return build_unlinked_insurance_draft_preview(
+        incident_id=draft.incident_id,
+        severity_evidence=evidence,
+        financials=financials,
+        incident_occurred_at=occurred_at,
+    )
+
+
+def _insurance_assessment_by_id(
+    db: Session, assessment_id: UUID, actor: UserAccount,
+) -> InsuranceAssessmentSnapshot:
+    assessment = db.get(InsuranceAssessmentSnapshot, assessment_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail="Insurance assessment not found")
+    draft = db.get(InsuranceIncidentDraft, assessment.incident_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+    _ensure_insurance_draft_access(draft, actor)
+    return assessment
+
+
+@app.post("/insurance/incidents/{incident_id}/assessments", status_code=201)
+def save_insurance_assessment_snapshot(
+    incident_id: str,
+    request: InsuranceAssessmentSaveRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Explicitly save an immutable insurance report snapshot from a draft."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    try:
+        fingerprint = _insurance_request_fingerprint({
+            "incident_id": incident_id,
+            "expected_draft_revision": request.expected_draft_revision,
+        })
+        draft = db.execute(select(InsuranceIncidentDraft).where(
+            InsuranceIncidentDraft.incident_id == incident_id,
+        ).with_for_update()).scalar_one_or_none()
+        if draft is None:
+            raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+        _ensure_insurance_draft_access(draft, actor)
+        existing = db.execute(select(InsuranceAssessmentSnapshot).where(
+            InsuranceAssessmentSnapshot.created_by_user_id == actor.user_id,
+            InsuranceAssessmentSnapshot.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if existing is not None:
+            if existing.incident_id != incident_id or existing.request_fingerprint != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for another assessment request")
+            reviews = db.execute(select(InsuranceHumanReview).where(
+                InsuranceHumanReview.assessment_id == existing.assessment_id,
+            ).order_by(InsuranceHumanReview.review_id)).scalars().all()
+            return _insurance_assessment_payload(existing, reviews)
+        if draft.draft_revision != request.expected_draft_revision:
+            raise HTTPException(status_code=409, detail="Draft changed; reload it before saving an assessment")
+
+        revision = db.execute(select(InsuranceIncidentDraftRevision).where(
+            InsuranceIncidentDraftRevision.incident_id == incident_id,
+            InsuranceIncidentDraftRevision.revision_number == draft.draft_revision,
+        )).scalar_one_or_none()
+        if revision is None:
+            raise HTTPException(status_code=409, detail="Draft revision history is incomplete; assessment was not saved")
+        # Authentication has already opened the writer transaction. A separate
+        # read-only REPEATABLE READ transaction gives all source queries one
+        # PostgreSQL snapshot without changing that transaction's isolation.
+        if db.get_bind().dialect.name == "postgresql":
+            with db.get_bind().engine.connect().execution_options(
+                isolation_level="REPEATABLE READ", postgresql_readonly=True,
+            ) as source_connection:
+                with Session(bind=source_connection, autoflush=False) as source_session:
+                    preview = _insurance_preview_for_draft(source_session, draft)
+        else:
+            preview = _insurance_preview_for_draft(db, draft)
+        if preview.get("insurance_report") is None:
+            raise HTTPException(status_code=422, detail="Insurance report could not be assembled")
+        report_snapshot = jsonable_encoder(decimal_to_string(preview))
+        report_snapshot["preview_only"] = False
+        report_snapshot["persisted"] = True
+        report_snapshot.setdefault("provenance", {})["database_writes_performed"] = True
+        report_snapshot["provenance"]["snapshot_persisted"] = True
+        compliance = preview.get("compliance") or {}
+        latest_compliance = compliance.get("latest_evaluation") or {}
+        compliance_id = latest_compliance.get("evaluation_id")
+        observation_id = draft.observation_id
+        if compliance_id:
+            validate_compliance_evaluation_link(db, observation_id, compliance_id)
+            if latest_compliance.get("observation_id") != observation_id:
+                raise ValueError("Compliance snapshot observation does not match the Insurance observation")
+        report_snapshot["provenance"].update({
+            "compliance_context": "frozen_at_insurance_assessment_creation",
+            "compliance_captured_at": datetime.now(timezone.utc).isoformat(),
+            "compliance_evaluation_id": str(compliance_id) if compliance_id else None,
+            "later_compliance_reviews_are_included": False,
+            "source_read_consistency": "postgresql_repeatable_read" if db.get_bind().dialect.name == "postgresql" else "fixture_transaction",
+            "draft_revision_number": draft.draft_revision,
+        })
+        refs = list(preview.get("source_references") or [])
+        safety_case = preview.get("safety_case")
+        if safety_case:
+            refs.append({
+                "kind": "safety_case",
+                "case_id": safety_case.get("case_id"),
+                "observation_id": safety_case.get("observation_id"),
+                "alert_ids": [item.get("alert_id") for item in preview.get("alerts", [])],
+            })
+            report_snapshot["source_references"] = jsonable_encoder(refs)
+        input_snapshot = {
+            **_insurance_draft_snapshot(incident_id, {
+                "observation_id": draft.observation_id,
+                "occurred_at": draft.occurred_at,
+                "severity_evidence": draft.severity_evidence,
+                "financial_inputs": decimal_to_string(draft.financial_inputs),
+            }),
+            "draft_revision": draft.draft_revision,
+        }
+        next_version = db.scalar(select(func.max(InsuranceAssessmentSnapshot.assessment_version)).where(
+            InsuranceAssessmentSnapshot.incident_id == incident_id,
+        )) or 0
+        assessment = InsuranceAssessmentSnapshot(
+            assessment_id=uuid4(),
+            incident_id=incident_id,
+            assessment_version=next_version + 1,
+            draft_revision_number=draft.draft_revision,
+            observation_id=observation_id,
+            compliance_evaluation_id=UUID(str(compliance_id)) if compliance_id else None,
+            report_schema_version=REPORT_SCHEMA_VERSION,
+            severity_rule_version=SEVERITY_RULE_VERSION,
+            exposure_rule_version=EXPOSURE_RULE_VERSION,
+            input_snapshot=jsonable_encoder(input_snapshot),
+            report_snapshot=report_snapshot,
+            source_references=jsonable_encoder(refs),
+            created_by_user_id=actor.user_id,
+            idempotency_key=request.idempotency_key,
+            request_fingerprint=fingerprint,
+        )
+        db.add(assessment)
+        db.flush()
+        return _insurance_assessment_payload(assessment)
+    except HTTPException:
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(InsuranceAssessmentSnapshot).where(
+            InsuranceAssessmentSnapshot.created_by_user_id == actor.user_id,
+            InsuranceAssessmentSnapshot.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.incident_id == incident_id and duplicate.request_fingerprint == fingerprint:
+            return _insurance_assessment_payload(duplicate)
+        raise HTTPException(status_code=409, detail="Assessment version or idempotency key conflicts with an existing snapshot") from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Failed to save insurance assessment snapshot (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to save insurance assessment snapshot") from error
+
+
+@app.get("/insurance/incidents/{incident_id}/assessments")
+@insurance_read_boundary
+def list_insurance_assessments(
+    incident_id: str,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+    limit: Optional[int] = Query(default=None, ge=1, le=100),
+    before: Optional[int] = Query(default=None, ge=1, le=2147483647),
+) -> dict[str, Any]:
+    """Opt-in pages contain summaries; legacy callers still receive full snapshots."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    draft = db.get(InsuranceIncidentDraft, incident_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="Insurance incident draft not found")
+    _ensure_insurance_draft_access(draft, actor)
+    if limit is not None or before is not None:
+        page_limit = limit if limit is not None else 20
+        # Project only summary columns: do not fetch/decode historical JSON blobs.
+        statement = select(
+            InsuranceAssessmentSnapshot.assessment_id,
+            InsuranceAssessmentSnapshot.incident_id,
+            InsuranceAssessmentSnapshot.assessment_version,
+            InsuranceAssessmentSnapshot.draft_revision_number,
+            InsuranceAssessmentSnapshot.observation_id,
+            InsuranceAssessmentSnapshot.compliance_evaluation_id,
+            InsuranceAssessmentSnapshot.report_schema_version,
+            InsuranceAssessmentSnapshot.severity_rule_version,
+            InsuranceAssessmentSnapshot.exposure_rule_version,
+            InsuranceAssessmentSnapshot.created_by_user_id,
+            InsuranceAssessmentSnapshot.created_at,
+        ).where(InsuranceAssessmentSnapshot.incident_id == incident_id)
+        if before is not None:
+            statement = statement.where(InsuranceAssessmentSnapshot.assessment_version < before)
+        rows = db.execute(statement.order_by(
+            InsuranceAssessmentSnapshot.assessment_version.desc(),
+        ).limit(page_limit + 1)).mappings().all()
+        has_more = len(rows) > page_limit
+        page = rows[:page_limit]
+        ids = [item["assessment_id"] for item in page]
+        review_counts = dict(db.execute(select(
+            InsuranceHumanReview.assessment_id, func.count(InsuranceHumanReview.review_id),
+        ).where(InsuranceHumanReview.assessment_id.in_(ids)).group_by(
+            InsuranceHumanReview.assessment_id,
+        )).all()) if ids else {}
+        items = []
+        for row in page:
+            item = dict(row)
+            item["assessment_id"] = str(row["assessment_id"])
+            item["compliance_evaluation_id"] = (
+                str(row["compliance_evaluation_id"]) if row["compliance_evaluation_id"] else None
+            )
+            item["review_count"] = review_counts.get(row["assessment_id"], 0)
+            items.append(item)
+        return {
+            "items": items,
+            "limit": page_limit,
+            "has_more": has_more,
+            "next_before": page[-1]["assessment_version"] if has_more else None,
+        }
+    assessments = db.execute(select(InsuranceAssessmentSnapshot).where(
+        InsuranceAssessmentSnapshot.incident_id == incident_id,
+    ).order_by(InsuranceAssessmentSnapshot.assessment_version)).scalars().all()
+    ids = [item.assessment_id for item in assessments]
+    reviews = db.execute(select(InsuranceHumanReview).where(
+        InsuranceHumanReview.assessment_id.in_(ids),
+    ).order_by(InsuranceHumanReview.review_id)).scalars().all() if ids else []
+    by_assessment: dict[UUID, list[InsuranceHumanReview]] = {}
+    for review in reviews:
+        by_assessment.setdefault(review.assessment_id, []).append(review)
+    return {
+        "items": [_insurance_assessment_payload(item, by_assessment.get(item.assessment_id, [])) for item in assessments],
+        "total": len(assessments),
+    }
+
+
+@app.get("/insurance/assessments/{assessment_id}")
+@insurance_read_boundary
+def get_insurance_assessment(
+    assessment_id: UUID,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    assessment = _insurance_assessment_by_id(db, assessment_id, actor)
+    reviews = db.execute(select(InsuranceHumanReview).where(
+        InsuranceHumanReview.assessment_id == assessment_id,
+    ).order_by(InsuranceHumanReview.review_id)).scalars().all()
+    return _insurance_assessment_payload(assessment, reviews)
+
+
+@app.post("/insurance/assessments/{assessment_id}/reviews", status_code=201)
+def record_insurance_human_review(
+    assessment_id: UUID,
+    request: InsuranceHumanReviewRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Append a human review state; decisions cannot approve or deny claims."""
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    assessment = _insurance_assessment_by_id(db, assessment_id, actor)
+    fingerprint = _insurance_request_fingerprint({
+        "assessment_id": str(assessment_id),
+        "decision": request.decision,
+        "note": request.note,
+        "evidence_reference": request.evidence_reference,
+    })
+    try:
+        previous = db.execute(select(InsuranceHumanReview).where(
+            InsuranceHumanReview.reviewer_user_id == actor.user_id,
+            InsuranceHumanReview.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if previous is not None:
+            if previous.assessment_id != assessment_id or previous.request_fingerprint != fingerprint:
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for another review")
+            return _insurance_review_payload(previous)
+        review = InsuranceHumanReview(
+            assessment_id=assessment.assessment_id,
+            reviewer_user_id=actor.user_id,
+            decision=request.decision,
+            note=request.note,
+            evidence_reference=request.evidence_reference,
+            idempotency_key=request.idempotency_key,
+            request_fingerprint=fingerprint,
+        )
+        db.add(review)
+        db.flush()
+        return _insurance_review_payload(review)
+    except HTTPException:
+        raise
+    except IntegrityError as error:
+        db.rollback()
+        duplicate = db.execute(select(InsuranceHumanReview).where(
+            InsuranceHumanReview.reviewer_user_id == actor.user_id,
+            InsuranceHumanReview.idempotency_key == request.idempotency_key,
+        )).scalar_one_or_none()
+        if duplicate is not None and duplicate.assessment_id == assessment_id and duplicate.request_fingerprint == fingerprint:
+            return _insurance_review_payload(duplicate)
+        raise HTTPException(status_code=409, detail="Review idempotency key conflicts with an existing review") from error
+    except SQLAlchemyError as error:
+        db.rollback()
+        logger.error("Failed to record insurance human review (%s)", type(error).__name__)
+        raise HTTPException(status_code=500, detail="Failed to record insurance human review") from error
+
+
+@app.get("/insurance/assessments/{assessment_id}/reviews")
+@insurance_read_boundary
+def list_insurance_reviews(
+    assessment_id: UUID,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    if db is None:
+        raise HTTPException(status_code=503, detail="Database is not configured")
+    _insurance_assessment_by_id(db, assessment_id, actor)
+    rows = db.execute(select(InsuranceHumanReview).where(
+        InsuranceHumanReview.assessment_id == assessment_id,
+    ).order_by(InsuranceHumanReview.review_id)).scalars().all()
+    return {"items": [_insurance_review_payload(item) for item in rows], "total": len(rows)}

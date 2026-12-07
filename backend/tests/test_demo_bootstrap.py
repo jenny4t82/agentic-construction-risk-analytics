@@ -31,9 +31,10 @@ class DemoBootstrapTests(unittest.TestCase):
 
     def test_local_database_guard(self) -> None:
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://demo:demo@127.0.0.1:5432/development"}):
-            self.assertEqual(local_demo_database_url(), "postgresql://demo:demo@127.0.0.1:5432/safesite_demo")
+            with self.assertRaisesRegex(ValueError, "target is not permitted"):
+                local_demo_database_url()
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://demo:demo@remote.example/safesite_demo"}):
-            with self.assertRaisesRegex(ValueError, "local PostgreSQL"):
+            with self.assertRaisesRegex(ValueError, "host is not permitted"):
                 local_demo_database_url()
 
     def test_idempotent_accounts_and_roles(self) -> None:

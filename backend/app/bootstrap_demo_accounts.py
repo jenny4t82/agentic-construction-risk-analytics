@@ -10,12 +10,11 @@ import sys
 from pathlib import Path
 
 from sqlalchemy import select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import hash_password, verify_password
-from .database import create_database_engine
+from .database import create_database_engine, get_database_url
 from .db_models import UserAccount
 
 
@@ -28,15 +27,9 @@ DEMO_ACCOUNTS = (
 )
 
 
-def local_demo_database_url() -> str:
-    """Point the configured local PostgreSQL server at the preserved demo DB."""
-    configured = os.getenv("DATABASE_URL")
-    if not configured:
-        raise ValueError("DATABASE_URL is required")
-    url = make_url(configured)
-    if url.get_backend_name() != "postgresql" or url.host not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Demo setup requires a local PostgreSQL server")
-    return url.set(database=DEMO_DATABASE_NAME).render_as_string(hide_password=False)
+def local_demo_database_url():
+    """Validate the explicit demo target without fallback or retargeting."""
+    return get_database_url(profile="demo")
 
 
 def ensure_demo_accounts(session: Session) -> tuple[int, int]:
@@ -68,7 +61,7 @@ def ensure_demo_accounts(session: Session) -> tuple[int, int]:
 
 def main() -> int:
     try:
-        engine = create_database_engine(local_demo_database_url())
+        engine = create_database_engine(local_demo_database_url(), profile="demo")
         try:
             with Session(engine) as session:
                 if session.execute(text("SELECT current_database()")).scalar_one() != DEMO_DATABASE_NAME:

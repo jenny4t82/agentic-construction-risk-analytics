@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from .db_models import Observation, DetectedHazardRecord
-from .scoring import risk_band
+from .scoring import validate_assessment_values
 
 BANDS = ("Pending", "Low", "Moderate", "High", "Critical")
 
@@ -61,14 +61,19 @@ def overall_risk_summary(observation):
 def latest_assessment_result(hazard):
     """Return the authoritative state for a finding's latest assessment.
 
-    A numeric score is accepted only when it is a real integer in the existing
-    1..100 range. Its classification always comes from ``risk_band``; stored
-    band text is not treated as a second source of truth.
+    Completed values must agree with the canonical product and stored band.
+    Contradictory historical records are incomplete, never silently repaired.
     """
     latest = max(hazard.assessments or [], key=lambda item: item.assessment_version, default=None)
     if latest is None:
         return {"status": "missing", "completed_status": False, "risk_score": None, "risk_band": None}
+    owner_id = getattr(hazard, "detected_hazard_id", None)
+    linked_id = getattr(latest, "detected_hazard_id", None)
+    if owner_id is not None and linked_id is not None and owner_id != linked_id:
+        return {"status": "incomplete", "completed_status": latest.status == "completed", "risk_score": None, "risk_band": None}
     if latest.status == "pending":
+        if latest.risk_score is not None or latest.risk_band is not None:
+            return {"status": "incomplete", "completed_status": False, "risk_score": None, "risk_band": None}
         return {"status": "pending", "completed_status": False, "risk_score": None, "risk_band": None}
     if latest.status != "completed":
         return {"status": "incomplete", "completed_status": False, "risk_score": None, "risk_band": None}
@@ -76,20 +81,19 @@ def latest_assessment_result(hazard):
     if isinstance(score, bool) or not isinstance(score, int) or not 1 <= score <= 100:
         return {"status": "incomplete", "completed_status": True, "risk_score": None, "risk_band": None}
     try:
-        band = risk_band(score)
+        validate_assessment_values(latest)
     except ValueError:
         return {"status": "incomplete", "completed_status": True, "risk_score": None, "risk_band": None}
-    return {"status": "completed", "completed_status": True, "risk_score": score, "risk_band": band}
+    return {"status": "completed", "completed_status": True, "risk_score": score, "risk_band": latest.risk_band}
 
 
 def summarize(observation):
     counts = dict.fromkeys(BANDS, 0)
     for hazard in observation.detected_hazards:
-        latest = max(hazard.assessments, key=lambda a: a.assessment_version, default=None)
-        if latest:
-            band = "Pending" if latest.status == "pending" else latest.risk_band
-            if band in counts:
-                counts[band] += 1
+        result = latest_assessment_result(hazard)
+        band = "Pending" if result["status"] == "pending" else result["risk_band"]
+        if band in counts:
+            counts[band] += 1
     return counts
 
 

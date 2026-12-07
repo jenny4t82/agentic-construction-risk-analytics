@@ -14,6 +14,7 @@ from .decision_engine import evaluate_safety_decision
 from .persistence import (
     AssessmentCompletionConflict, _domain_hazard, _completed_domain_assessment,
     _persisted_policy_inputs, _decision_payload, create_alert_for_hazard,
+    validate_assessment_replacement,
 )
 
 CONTEXT_FIELDS = ("people_count", "duration_minutes", "repeated_count")
@@ -38,6 +39,7 @@ def assessment_state(observation, hazard, assessment):
         scored = HazardAssessment(observation_id=observation.observation_id,
             hazard_type=hazard.hazard_type, source_label=hazard.source_label,
             detection_confidence=domain.detection_confidence,
+            detected_hazard_id=domain.detected_hazard_id,
             **{key: getattr(assessment, key) for key in (
                 "severity", "likelihood", "exposure", "risk_score", "risk_band", "explanation")})
     decision = _decision_payload(evaluate_safety_decision(
@@ -95,6 +97,7 @@ def correct_assessment(session, assessment_id, *, expected_revision, actor_id, v
     if before["revision"] != expected_revision:
         raise AssessmentCompletionConflict("stale_revision", "Assessment changed; reload before correcting")
     if values == before["context"] and assessment.status == "completed":
+        validate_assessment_replacement(observation, hazard, _completed_domain_assessment(hazard, _domain_hazard(hazard)))
         return before
     context = NormalizedObservation(observation_id=observation.observation_id,
         timestamp=observation.observed_at, source=observation.source,
@@ -102,6 +105,7 @@ def correct_assessment(session, assessment_id, *, expected_revision, actor_id, v
     scored = SiteRiskAgent().assess_hazard(_domain_hazard(hazard), context)
     if scored is None:
         raise ValueError("Complete scoring context is required")
+    validate_assessment_replacement(observation, hazard, scored)
     metadata = dict(observation.raw_metadata or {})
     contexts = dict(metadata.get("assessment_contexts", {}))
     # Freeze all existing effective contexts before any legacy completion changes defaults.

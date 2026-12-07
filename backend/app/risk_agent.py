@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from .models import DetectedHazard, HazardAssessment, NormalizedObservation
 from .scoring import calculate_risk_score, risk_band
+from .risk_validation import validate_finding
 
 
 LABEL_TO_HAZARD = {
@@ -50,6 +51,8 @@ class SiteRiskAgent:
     ) -> Optional[HazardAssessment]:
         """Score one detected hazard when all required inputs are present."""
 
+        validate_finding(hazard, observation.observation_id)
+
         if (
             observation.people_count is None
             or observation.duration_minutes is None
@@ -78,6 +81,7 @@ class SiteRiskAgent:
                 f"Severity={severity}, likelihood={likelihood}, "
                 f"and exposure={exposure}; score={score}."
             ),
+            detected_hazard_id=hazard.detected_hazard_id,
         )
 
     def assess(self, observation: NormalizedObservation) -> List[HazardAssessment]:

@@ -61,7 +61,8 @@ class AssessmentContextTests(unittest.TestCase):
             hazard = DetectedHazardRecord(observation=self.obs, hazard_type="missing_safety_helmet", source_label="no_helmet")
             assessment = RiskAssessment(detected_hazard=hazard, assessment_version=1,
                 status="pending" if score is None else "completed", severity=5 if score else None,
-                likelihood=2 if score else None, exposure=1 if score else None, risk_score=score,
+                likelihood=(4 if score == 40 else 2) if score else None,
+                exposure=(2 if score == 40 else 1) if score else None, risk_score=score,
                 risk_band=band, assessed_at=self.now if score else None, scoring_rule_version="milestone1-v1")
             self.db.add_all([hazard, assessment]); self.assessments.append(assessment)
         self.db.commit()
@@ -69,6 +70,41 @@ class AssessmentContextTests(unittest.TestCase):
     def tearDown(self):
         app.dependency_overrides.clear()
         self.db.close(); self.engine.dispose()
+
+    def test_invalid_sibling_rejects_correction_before_partial_writes(self):
+        self.assessments[2].risk_score = 60  # Deliberately inconsistent legacy fixture.
+        self.db.commit()
+        before = (self.assessments[0].risk_score, dict(self.obs.raw_metadata))
+        response = self.request()
+        self.assertEqual(response.status_code,422,response.text)
+        self.db.expire_all()
+        self.assertEqual((self.assessments[0].risk_score,self.obs.raw_metadata),before)
+        self.assertEqual(self.assessments[2].risk_score,60)  # No automatic historical repair.
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Alert)),0)
+        self.assertFalse(self.db.dirty)
+
+    def test_invalid_sibling_rejects_pending_completion_before_partial_writes(self):
+        self.assessments[0].risk_score = 20
+        self.assessments[0].risk_band = "Moderate"  # Factors still multiply to 10.
+        self.db.commit()
+        before = dict(self.obs.raw_metadata)
+        response = self.client.patch(f"/assessments/{self.assessments[1].assessment_id}/complete",json={})
+        self.assertEqual(response.status_code,422,response.text)
+        self.db.expire_all()
+        self.assertEqual(self.assessments[1].status,"pending")
+        self.assertIsNone(self.assessments[1].risk_score)
+        self.assertEqual(self.obs.raw_metadata,before)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(Alert)),0)
+        self.assertFalse(self.db.dirty)
+
+    def test_invalid_completed_noop_is_not_successfully_accepted(self):
+        self.assessments[0].risk_score = 20
+        self.assessments[0].risk_band = "Moderate"
+        self.db.commit()
+        response = self.request(people_count=1,duration_minutes=1,repeated_count=0)
+        self.assertEqual(response.status_code,422,response.text)
+        self.assertEqual(self.assessments[0].risk_score,20)
+        self.assertNotIn("assessment_corrections",self.obs.raw_metadata)
 
     def request(self, assessment=None, revision=0, **values):
         target = assessment or self.assessments[0]
@@ -121,6 +157,8 @@ class AssessmentContextTests(unittest.TestCase):
     def test_overall_risk_equal_scores_latest_correction_and_query_paging(self):
         self.assessments[0].risk_score = 40
         self.assessments[0].risk_band = "High"
+        self.assessments[0].likelihood = 4
+        self.assessments[0].exposure = 2
         self.db.commit()
         mixed = self.client.get("/observation-query?risk=High&limit=1").json()
         self.assertEqual(mixed["total"], 1)
@@ -285,6 +323,7 @@ class AssessmentContextTests(unittest.TestCase):
             severity=5, likelihood=5, exposure=4, risk_score=100, risk_band="Critical",
             assessed_at=self.now, scoring_rule_version="milestone1-v1"))
         self.assessments[0].risk_score = 20; self.assessments[0].risk_band = "Moderate"
+        self.assessments[0].likelihood = 2; self.assessments[0].exposure = 2
         self.db.commit()
         self.assertEqual(self.client.get("/observation-query?risk=Pending").json()["total"], 0)
         summary = self.client.get("/observations/mixed").json()

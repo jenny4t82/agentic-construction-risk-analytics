@@ -9,9 +9,6 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-# Keep unit tests stateless even when the developer's root .env is present.
-os.environ["DATABASE_URL"] = ""
-
 from app.detector import (
     BoundingBox,
     MockHazardDetector,
@@ -20,6 +17,7 @@ from app.detector import (
 )
 from app.main import app, get_hazard_detector
 from app.auth import get_current_user
+from app.database import get_db
 
 
 # Valid minimal image fixtures
@@ -115,8 +113,12 @@ class DetectorSelectionTests(unittest.TestCase):
 
 class ImageAssessmentApiTests(unittest.TestCase):
     def setUp(self) -> None:
+        overrides = patch.dict(app.dependency_overrides)
+        overrides.start()
+        self.addCleanup(overrides.stop)
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: object()
+        app.dependency_overrides[get_db] = lambda: None
         self.mock_detector = MockHazardDetector()
         app.dependency_overrides[get_hazard_detector] = lambda: self.mock_detector
 
@@ -468,8 +470,12 @@ class AnnotatedImageTests(unittest.TestCase):
         return buf.getvalue()
 
     def setUp(self) -> None:
+        overrides = patch.dict(app.dependency_overrides)
+        overrides.start()
+        self.addCleanup(overrides.stop)
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: object()
+        app.dependency_overrides[get_db] = lambda: None
         self.mock_detector = MockHazardDetector()
         app.dependency_overrides[get_hazard_detector] = lambda: self.mock_detector
 

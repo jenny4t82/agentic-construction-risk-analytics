@@ -15,7 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .database import get_db
+from .database import get_db, get_runtime_setting
 from .db_models import UserAccount
 
 
@@ -60,7 +60,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def _signing_secret() -> bytes:
-    secret = os.getenv("SAFESITE_JWT_SECRET", "").encode("utf-8")
+    secret = (get_runtime_setting("SAFESITE_JWT_SECRET") or "").encode("utf-8")
     if len(secret) < 32:
         raise HTTPException(status_code=503, detail="Authentication is not configured")
     return secret

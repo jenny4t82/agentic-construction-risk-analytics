@@ -26,6 +26,10 @@ class NormalizedObservation:
             raise ValueError("source must not be empty")
         if not self.labels:
             raise ValueError("at least one observation label is required")
+        for name in ("people_count", "duration_minutes", "repeated_count"):
+            value = getattr(self, name)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                raise ValueError(f"{name} must be an integer when provided")
         if self.people_count is not None and self.people_count < 1:
             raise ValueError("people_count must be at least 1 when provided")
         if self.duration_minutes is not None and self.duration_minutes < 1:
@@ -47,6 +51,7 @@ class DetectedHazard:
     hazard_type: str
     source_label: str
     detection_confidence: Optional[float] = None
+    detected_hazard_id: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -63,3 +68,4 @@ class HazardAssessment:
     risk_band: str
     detection_confidence: Optional[float]
     explanation: str
+    detected_hazard_id: Optional[int] = None

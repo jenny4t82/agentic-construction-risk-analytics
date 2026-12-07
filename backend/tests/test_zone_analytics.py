@@ -18,7 +18,8 @@ from app.database import get_db
 from app.db_models import Alert, DetectedHazardRecord, Observation, RiskAssessment
 from app.main import app
 from app.auth import get_current_user
-from app.scoring import risk_band
+from app.scoring import calculate_risk_score, risk_band
+from app.assessment_queries import latest_assessment_result
 from sqlalchemy.dialects import postgresql
 
 
@@ -52,12 +53,19 @@ def make_record(
         detected_at=NOW,
         observation=observation,
     )
-    assessment = RiskAssessment(
-        assessment_id=hazard_id + 100,
-        assessment_version=1,
-        status="completed" if risk_band else "pending",
-        risk_band=risk_band,
-        risk_score=40 if risk_band else None,
+    # Representative synthetic factor combinations, not hazard severity policy.
+    factors_by_band = {
+        "Low": (2, 2, 2),          # 8
+        "Moderate": (3, 4, 2),     # 24
+        "High": (5, 4, 3),         # 60
+        "Critical": (5, 5, 4),     # 100
+    }
+    assessment = (
+        completed_assessment(hazard, factors_by_band[risk_band], assessment_id=hazard_id + 100)
+        if risk_band else RiskAssessment(
+            assessment_id=hazard_id + 100, detected_hazard_id=hazard_id,
+            assessment_version=1, status="pending", risk_score=None, risk_band=None,
+        )
     )
     alert = Alert(
         alert_id=hazard_id + 200,
@@ -72,7 +80,117 @@ def make_record(
     return hazard
 
 
+def completed_assessment(
+    record: DetectedHazardRecord,
+    factors: tuple[int, int, int],
+    *,
+    version: int = 1,
+    assessment_id: int | None = None,
+) -> RiskAssessment:
+    """Construct valid synthetic values; never guess factors from a desired score."""
+    severity, likelihood, exposure = factors
+    score = calculate_risk_score(severity, likelihood, exposure)
+    return RiskAssessment(
+        assessment_id=assessment_id if assessment_id is not None else record.detected_hazard_id + 1000,
+        detected_hazard_id=record.detected_hazard_id,
+        assessment_version=version, status="completed",
+        severity=severity, likelihood=likelihood, exposure=exposure,
+        risk_score=score, risk_band=risk_band(score),
+    )
+
+
+def set_completed_factors(record: DetectedHazardRecord, factors: tuple[int, int, int]) -> None:
+    record.assessments = [completed_assessment(record, factors)]
+
+
 class ZoneAnalyticsTests(unittest.TestCase):
+    def test_severity_summary_is_distinct_from_frequency_and_uses_observation_risk(self) -> None:
+        zone_a_records = [
+            make_record(101, "a-1", "Zone A", "no_helmet", "Low", "open"),
+            make_record(102, "a-1", "Zone A", "no_vest", "Low", "open"),
+            make_record(103, "a-2", "Zone A", "no_helmet", "Low", "open"),
+            make_record(104, "a-3", "Zone A", "no_vest", "Low", "open"),
+        ]
+        shared_observation = Observation(
+            observation_id="a-1", observed_at=NOW, source="test", work_area="Zone A",
+        )
+        shared_observation.detected_hazards = zone_a_records[:2]
+        for record in zone_a_records[:2]:
+            record.observation = shared_observation
+            set_completed_factors(record, (3, 2, 2) if record.detected_hazard_id == 101 else (3, 3, 2))
+        set_completed_factors(zone_a_records[2], (3, 5, 1))
+        set_completed_factors(zone_a_records[3], (2, 2, 2))
+
+        zone_b = make_record(201, "b-1", "Zone B", "no_helmet", "Critical", "open")
+        set_completed_factors(zone_b, (5, 4, 4))
+
+        result = summarize_violation_records([*zone_a_records, zone_b])
+        areas = {area.work_area: area for area in result.violations_by_work_area}
+
+        self.assertEqual(result.highest_violation_area.work_area, "Zone A")
+        self.assertEqual(areas["Zone A"].violation_count, 4)
+        self.assertEqual(areas["Zone A"].observation_count, 3)
+        self.assertEqual(areas["Zone A"].overall_observation_risk_distribution["Low"], 3)
+        self.assertEqual(areas["Zone A"].highest_observation_risk_band, "Low")
+        self.assertEqual(areas["Zone A"].highest_observation_risk_score, 18)
+        self.assertEqual(areas["Zone A"].highest_risk_observation_ids, ("a-1",))
+        self.assertEqual(areas["Zone B"].observation_count, 1)
+        self.assertEqual(areas["Zone B"].highest_observation_risk_band, "Critical")
+        self.assertEqual(areas["Zone B"].highest_observation_risk_score, 80)
+        self.assertEqual(areas["Zone B"].highest_risk_observation_ids, ("b-1",))
+        self.assertEqual(result.zone_risk_summary_version, "zone-risk-summary-v1")
+        self.assertIn("Frequency is reported separately", result.zone_risk_summary_methodology)
+
+    def test_zone_risk_summary_handles_pending_incomplete_unknown_and_ties_deterministically(self) -> None:
+        pending = make_record(301, "pending-1", None, "no_helmet", None, "open")
+        incomplete = make_record(302, "incomplete-1", "UNKNOWN", "no_vest", "High", "open")
+        incomplete.assessments = [RiskAssessment(
+            assessment_id=1302, assessment_version=1, status="completed", risk_score=None, risk_band="High",
+        )]
+        tie_a = make_record(303, "tie-a", "Zone T", "no_helmet", "High", "open")
+        tie_b = make_record(304, "tie-b", "Zone T", "no_mask", "High", "open")
+        set_completed_factors(tie_a, (5, 4, 3))
+        set_completed_factors(tie_b, (5, 4, 3))
+
+        forward = summarize_violation_records([pending, incomplete, tie_a, tie_b])
+        reverse = summarize_violation_records([tie_b, tie_a, incomplete, pending])
+        areas = {area.work_area: area for area in forward.violations_by_work_area}
+        reversed_areas = {area.work_area: area for area in reverse.violations_by_work_area}
+
+        self.assertIsNone(areas["Unspecified"].highest_observation_risk_score)
+        self.assertIsNone(areas["Unspecified"].highest_observation_risk_band)
+        self.assertEqual(areas["Unspecified"].observation_count, 2)
+        self.assertEqual(areas["Unspecified"].overall_observation_risk_distribution["pending"], 1)
+        self.assertEqual(areas["Unspecified"].overall_observation_risk_distribution["incomplete"], 1)
+        self.assertEqual(areas["Zone T"].highest_risk_observation_ids, ("tie-a", "tie-b"))
+        self.assertEqual(areas["Zone T"].highest_observation_risk_score, 60)
+        self.assertEqual(areas["Zone T"].highest_observation_risk_band, "High")
+        self.assertEqual(forward.pending_latest_assessment_count, 1)
+        self.assertEqual(forward.incomplete_latest_assessment_count, 1)
+        self.assertEqual(
+            areas["Zone T"].highest_risk_observation_ids,
+            reversed_areas["Zone T"].highest_risk_observation_ids,
+        )
+
+    def test_zone_risk_band_distribution_is_per_observation_and_max_is_canonical(self) -> None:
+        low = make_record(401, "band-low", "Zone M", "no_helmet", "Low", "open")
+        moderate = make_record(402, "band-moderate", "Zone M", "no_vest", "Moderate", "open")
+        high = make_record(403, "band-high", "Zone M", "no_mask", "High", "open")
+        # 19 and 69 are band boundaries, but are not attainable factor products.
+        # Use the highest attainable Low/High products (18 and 64) here.
+        set_completed_factors(low, (3, 3, 2))
+        set_completed_factors(moderate, (5, 2, 2))
+        set_completed_factors(high, (4, 4, 4))
+        result = summarize_violation_records([high, moderate, low])
+        area = result.violations_by_work_area[0]
+
+        self.assertEqual(area.overall_observation_risk_distribution["Low"], 1)
+        self.assertEqual(area.overall_observation_risk_distribution["Moderate"], 1)
+        self.assertEqual(area.overall_observation_risk_distribution["High"], 1)
+        self.assertEqual(area.highest_observation_risk_score, 64)
+        self.assertEqual(area.highest_observation_risk_band, "High")
+        self.assertEqual(area.highest_risk_observation_ids, ("band-high",))
+
     def test_distinct_observations_latest_assessments_and_alert_units(self) -> None:
         observation = Observation(observation_id="shared", observed_at=NOW, source="test", work_area="Zone A")
         helmet = make_record(10, "shared", "Zone A", "no_helmet", "High", "open")
@@ -81,8 +199,9 @@ class ZoneAnalyticsTests(unittest.TestCase):
         vest.observation = observation
         observation.detected_hazards = [helmet, vest]
         helmet.assessments = [
-            RiskAssessment(assessment_id=1001, assessment_version=1, status="completed", risk_score=35, risk_band="Low"),
-            RiskAssessment(assessment_id=1002, assessment_version=2, status="completed", risk_score=60, risk_band="incorrect historical band"),
+            # Deliberately reverse list order: version, not position, selects latest.
+            completed_assessment(helmet, (5, 4, 3), version=2, assessment_id=1002),
+            completed_assessment(helmet, (3, 4, 2), version=1, assessment_id=1001),
         ]
         result = summarize_violation_records([helmet, vest])
         area = result.violations_by_work_area[0]
@@ -94,6 +213,10 @@ class ZoneAnalyticsTests(unittest.TestCase):
         self.assertEqual(result.pending_latest_assessment_count, 1)
         self.assertEqual(result.provisional_observation_count, 1)
         self.assertEqual(result.overall_observation_risk_distribution[risk_band(60)], 1)
+        self.assertEqual(area.highest_observation_risk_band, risk_band(60))
+        self.assertEqual(area.highest_observation_risk_score, 60)
+        self.assertTrue(area.highest_observation_risk_provisional)
+        self.assertEqual(area.highest_risk_observation_ids, ("shared",))
         self.assertEqual(result.individual_alert_count, 2)
         self.assertEqual(result.alert_status_counts["open"], 1)
         self.assertEqual(result.alert_status_counts["dismissed"], 1)
@@ -103,13 +226,71 @@ class ZoneAnalyticsTests(unittest.TestCase):
     def test_latest_missing_or_malformed_assessment_is_incomplete_not_a_score(self) -> None:
         record = make_record(20, "obs-invalid", "Zone A", "no_helmet", "High", "open")
         record.assessments = [
-            RiskAssessment(assessment_id=2001, assessment_version=1, status="completed", risk_score=70, risk_band="High"),
+            completed_assessment(record, (5, 4, 4), version=1, assessment_id=2001),
             RiskAssessment(assessment_id=2002, assessment_version=2, status="completed", risk_score=None, risk_band="High"),
         ]
         result = summarize_violation_records([record])
         self.assertEqual(result.valid_latest_completed_assessment_count, 0)
         self.assertEqual(result.incomplete_latest_assessment_count, 1)
         self.assertEqual(result.overall_observation_risk_distribution["High"], 0)
+        self.assertEqual(result.overall_observation_risk_distribution["Critical"], 0)
+        self.assertEqual(result.overall_observation_risk_distribution["incomplete"], 1)
+        self.assertIsNone(result.violations_by_work_area[0].highest_observation_risk_score)
+
+    def test_valid_completed_factors_cover_all_canonical_zone_bands(self) -> None:
+        for band, factors, expected_score in [
+            ("Low", (2, 2, 2), 8), ("Moderate", (3, 4, 2), 24),
+            ("High", (5, 4, 3), 60), ("Critical", (5, 5, 4), 100),
+        ]:
+            with self.subTest(band=band):
+                record = make_record(501, "valid-bands", "Zone V", "no_helmet", band, "open")
+                self.assertEqual(
+                    (record.assessments[0].severity, record.assessments[0].likelihood, record.assessments[0].exposure),
+                    factors,
+                )
+                result = summarize_violation_records([record])
+                self.assertEqual(result.valid_latest_completed_assessment_count, 1)
+                self.assertEqual(result.incomplete_latest_assessment_count, 0)
+                self.assertEqual(result.overall_observation_risk_distribution[band], 1)
+                self.assertEqual(result.violations_by_work_area[0].highest_observation_risk_score, expected_score)
+                self.assertEqual(result.violations_by_work_area[0].highest_risk_observation_ids, ("valid-bands",))
+
+    def test_invalid_completed_values_are_incomplete_without_repair(self) -> None:
+        for field, value in [
+            ("severity", None), ("likelihood", None), ("exposure", None),
+            ("risk_score", 61), ("risk_band", "Low"),
+            # Preserve contradictory legacy examples as explicit invalid inputs.
+            ("risk_band", "incorrect historical band"),
+            ("risk_band", "stored text is intentionally ignored"),
+        ]:
+            with self.subTest(field=field):
+                record = make_record(502, "invalid-values", "Zone V", "no_helmet", "High", "open")
+                assessment = record.assessments[0]
+                setattr(assessment, field, value)
+                fields = ("severity", "likelihood", "exposure", "risk_score", "risk_band", "status", "assessment_version")
+                original = tuple(getattr(assessment, name) for name in fields)
+                self.assertEqual(latest_assessment_result(record)["status"], "incomplete")
+                result = summarize_violation_records([record])
+                self.assertEqual(result.valid_latest_completed_assessment_count, 0)
+                self.assertEqual(result.incomplete_latest_assessment_count, 1)
+                self.assertEqual(result.pending_latest_assessment_count, 0)
+                self.assertEqual(result.overall_observation_risk_distribution["incomplete"], 1)
+                self.assertEqual(sum(result.overall_observation_risk_distribution[band] for band in ("Low", "Moderate", "High", "Critical")), 0)
+                self.assertIsNone(result.violations_by_work_area[0].highest_observation_risk_score)
+                self.assertIsNone(result.violations_by_work_area[0].highest_observation_risk_band)
+                self.assertEqual(tuple(getattr(assessment, name) for name in fields), original)
+
+    def test_missing_assessment_is_incomplete_in_zone_coverage(self) -> None:
+        record = make_record(503, "missing-assessment", "Zone V", "no_helmet", None, "open")
+        record.assessments = []
+        self.assertEqual(latest_assessment_result(record)["status"], "missing")
+        result = summarize_violation_records([record])
+        self.assertEqual(result.valid_latest_completed_assessment_count, 0)
+        self.assertEqual(result.pending_latest_assessment_count, 0)
+        self.assertEqual(result.incomplete_latest_assessment_count, 1)
+        self.assertEqual(result.overall_observation_risk_distribution["incomplete"], 1)
+        self.assertEqual(result.overall_observation_risk_distribution["Low"], 0)
+        self.assertIsNone(result.violations_by_work_area[0].highest_observation_risk_score)
 
     def test_zone_window_uses_timezone_aware_half_open_bounds(self) -> None:
         start = datetime(2026, 3, 15, 5, tzinfo=timezone.utc)
@@ -264,6 +445,7 @@ class ZoneAnalyticsTests(unittest.TestCase):
         self.assertIsNone(result.most_common_violation)
         self.assertEqual(result.risk_level_distribution, {level: 0 for level in ("Low", "Moderate", "High", "Critical", "pending")})
         self.assertEqual(result.unresolved_alert_count, 0)
+        self.assertEqual(result.zone_risk_summary_version, "zone-risk-summary-v1")
 
     def test_unknown_work_areas_stay_in_the_explicit_unspecified_bucket(self) -> None:
         result = summarize_violation_records([
@@ -304,6 +486,10 @@ class ZoneAnalyticsTests(unittest.TestCase):
         payload = response.json()
         self.assertEqual(payload["total_violations"], 1)
         self.assertEqual(payload["violations_by_work_area"][0]["observation_ids"], ["obs-1"])
+        self.assertEqual(payload["violations_by_work_area"][0]["highest_observation_risk_band"], "High")
+        self.assertFalse(payload["violations_by_work_area"][0]["highest_observation_risk_provisional"])
+        self.assertEqual(payload["violations_by_work_area"][0]["highest_risk_observation_ids"], ["obs-1"])
+        self.assertEqual(payload["zone_risk_summary_version"], "zone-risk-summary-v1")
         self.assertFalse(payload["zone_identifier_is_validated_entity"])
 
 

@@ -6,6 +6,7 @@ entered via a hidden terminal prompt, never supplied in CLI arguments.
 
 import getpass
 import sys
+from sqlalchemy.exc import SQLAlchemyError
 
 from .auth import find_user_by_email, hash_password, normalize_email
 from .database import create_database_engine, create_session_factory
@@ -13,7 +14,7 @@ from .db_models import UserAccount
 
 
 def bootstrap_admin(email: str, password: str) -> UserAccount:
-    engine = create_database_engine()
+    engine = create_database_engine(profile="local")
     try:
         session_factory = create_session_factory(engine)
         with session_factory.begin() as session:
@@ -36,6 +37,9 @@ def main() -> int:
         email = input("Admin email: ")
         password = getpass.getpass("Admin password (8+ characters): ")
         account = bootstrap_admin(email, password)
+    except SQLAlchemyError:
+        print("Admin bootstrap failed: database operation failed; check authorized configuration", file=sys.stderr)
+        return 1
     except (ValueError, RuntimeError) as error:
         print(f"Admin bootstrap failed: {error}", file=sys.stderr)
         return 1

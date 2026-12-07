@@ -11,12 +11,11 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .auth import hash_password, verify_password
-from .database import create_database_engine
+from .database import create_database_engine, get_database_url
 from .db_models import UserAccount
 
 
@@ -29,15 +28,9 @@ LOCAL_ACCOUNTS = (
 )
 
 
-def local_database_url() -> str:
-    """Derive the named local database without changing the repository .env."""
-    configured = os.getenv("DATABASE_URL")
-    if not configured:
-        raise ValueError("DATABASE_URL is required")
-    url = make_url(configured)
-    if url.get_backend_name() != "postgresql" or url.host not in {"localhost", "127.0.0.1", "::1"}:
-        raise ValueError("Local setup requires a local PostgreSQL server")
-    return url.set(database=LOCAL_DATABASE_NAME).render_as_string(hide_password=False)
+def local_database_url():
+    """Validate the exact local target without retargeting configuration."""
+    return get_database_url(profile="local")
 
 
 def migration_head() -> str:
@@ -79,7 +72,7 @@ def ensure_local_accounts(session: Session) -> tuple[int, int]:
 
 def main() -> int:
     try:
-        engine = create_database_engine(local_database_url())
+        engine = create_database_engine(local_database_url(), profile="local")
         try:
             with Session(engine) as session:
                 if session.execute(text("SELECT current_database()")).scalar_one() != LOCAL_DATABASE_NAME:

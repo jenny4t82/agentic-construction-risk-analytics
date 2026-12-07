@@ -1,133 +1,111 @@
-"""Unit tests for database configuration without a live PostgreSQL server."""
+"""Mock-only database adapter regression tests; never create a real engine."""
 
-import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, patch
 
-from sqlalchemy.exc import SQLAlchemyError
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from backend.app import database as db
+from backend.app.database_config import DatabaseConfigurationError
 
-sys.path.insert(0, str(Path(__file__).parents[1]))
-
-from app.database import (
-    ENV_FILE_PATH,
-    check_database_connection,
-    create_database_engine,
-    get_database_url,
-    get_engine,
-    get_session_factory,
-    load_project_environment,
-)
+VALID = "postgresql+psycopg://synthetic:sentinel@127.0.0.1:5432/safesite_local"
 
 
 class DatabaseConfigurationTests(unittest.TestCase):
-    def tearDown(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
-            get_engine()
+    def test_import_did_not_load_private_settings(self):
+        with patch.object(db, "project_dotenv_text", side_effect=AssertionError("private file")):
+            with patch.object(db.os, "environ", {"DATABASE_URL": VALID}):
+                self.assertEqual(db.get_database_url().database, "safesite_local")
 
-    def test_database_url_is_read_from_environment(self) -> None:
-        database_url = "postgresql+psycopg://test_user@localhost:5432/construction_risk_db"
+    def test_project_env_path_is_source_relative(self):
+        self.assertEqual(db.ENV_FILE_PATH, Path(__file__).resolve().parents[2] / ".env")
 
-        with patch.dict(os.environ, {"DATABASE_URL": database_url}):
-            self.assertEqual(get_database_url(), database_url)
+    def test_missing_and_empty_configuration_are_rejected(self):
+        with patch.object(db.os, "environ", {}), patch.object(db, "project_dotenv_text", return_value=""):
+            with self.assertRaises(DatabaseConfigurationError):
+                db.get_database_url()
+        with patch.object(db.os, "environ", {"DATABASE_URL": ""}):
+            with self.assertRaises(DatabaseConfigurationError):
+                db.get_database_url()
 
-    def test_project_env_path_is_source_relative(self) -> None:
-        expected_path = Path(__file__).parents[2] / ".env"
-        self.assertEqual(ENV_FILE_PATH, expected_path.resolve())
+    def test_explicit_empty_does_not_fallback(self):
+        with patch.object(db, "get_database_url", side_effect=AssertionError("fallback")):
+            with self.assertRaises(DatabaseConfigurationError):
+                db.create_database_engine("")
 
-    def test_project_env_load_is_independent_of_current_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            env_file = Path(temp_dir) / ".env"
-            env_file.write_text("DATABASE_URL=from_file\n", encoding="utf-8")
+    def test_engine_factory_is_mocked(self):
+        fake = Mock()
+        with patch.object(db, "create_engine", return_value=fake) as maker:
+            self.assertIs(db.create_database_engine(VALID, profile="local"), fake)
+            self.assertEqual(maker.call_args.args[0].database, "safesite_local")
 
-            with patch.dict(os.environ, {}, clear=True), patch(
-                "app.database.ENV_FILE_PATH", env_file
-            ), patch.object(Path, "cwd", return_value=Path(temp_dir)):
-                load_project_environment()
-                self.assertEqual(os.getenv("DATABASE_URL"), "from_file")
+    def test_session_factory_preserves_explicit_engine(self):
+        engine, factory = Mock(), Mock()
+        with patch.object(db, "sessionmaker", return_value=factory) as maker:
+            self.assertIs(db.create_session_factory(engine), factory)
+            self.assertIs(maker.call_args.kwargs["bind"], engine)
 
-    def test_external_environment_value_takes_precedence_over_project_env(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            env_file = Path(temp_dir) / ".env"
-            env_file.write_text("DATABASE_URL=from_file\n", encoding="utf-8")
+    def test_cache_reuses_validated_engine(self):
+        fake = Mock()
+        with patch.object(db, "get_database_url", return_value=db.validate_database_url(VALID)):
+            with patch.object(db, "create_database_engine", return_value=fake) as maker:
+                with patch.object(db, "_cached_engine", None), patch.object(db, "_cached_database_url", None):
+                    with patch.object(db, "_cached_session_factory", None):
+                        self.assertIs(db.get_engine(), fake)
+                        self.assertIs(db.get_engine(), fake)
+                        maker.assert_called_once()
 
-            with patch.dict(
-                os.environ, {"DATABASE_URL": "from_external"}, clear=True
-            ), patch("app.database.ENV_FILE_PATH", env_file):
-                load_project_environment()
-                self.assertEqual(os.getenv("DATABASE_URL"), "from_external")
+    def test_engine_replacement_disposes_previous_engine(self):
+        first_url = db.validate_database_url(VALID)
+        second_url = db.validate_database_url(VALID.replace("127.0.0.1", "localhost"))
+        first, second = Mock(), Mock()
+        with patch.object(db, "_cached_engine", None), patch.object(db, "_cached_database_url", None), patch.object(db, "_cached_session_factory", None):
+            with patch.object(db, "get_database_url", side_effect=[first_url, second_url]), patch.object(db, "create_database_engine", side_effect=[first, second]):
+                self.assertIs(db.get_engine(), first)
+                self.assertIs(db.get_engine(), second)
+        first.dispose.assert_called_once()
+        second.dispose.assert_not_called()
 
-    def test_missing_database_url_is_rejected(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL is required"):
-                get_database_url()
+    def test_session_factory_rebuilt_after_engine_replacement(self):
+        first_url = db.validate_database_url(VALID)
+        second_url = db.validate_database_url(VALID.replace("127.0.0.1", "localhost"))
+        first_engine, second_engine = Mock(), Mock()
+        first_factory, second_factory = Mock(), Mock()
+        first_factory.kw = {"bind": first_engine}
+        second_factory.kw = {"bind": second_engine}
+        with patch.object(db, "_cached_engine", None), patch.object(db, "_cached_database_url", None), patch.object(db, "_cached_session_factory", None):
+            with patch.object(db, "get_database_url", side_effect=[first_url, first_url, second_url]), patch.object(db, "create_database_engine", side_effect=[first_engine, second_engine]):
+                with patch.object(db, "create_session_factory", side_effect=[first_factory, second_factory]) as maker:
+                    self.assertIs(db.get_session_factory(), first_factory)
+                    self.assertIs(db.get_session_factory(), first_factory)
+                    self.assertIs(db.get_session_factory(), second_factory)
+                    self.assertEqual(maker.call_count, 2)
 
-    def test_engine_uses_postgresql_psycopg_url_without_connecting(self) -> None:
-        database_url = "postgresql+psycopg://test_user@localhost:5432/construction_risk_db"
-
-        engine = create_database_engine(database_url)
-        try:
-            self.assertEqual(engine.url.drivername, "postgresql+psycopg")
-            self.assertEqual(engine.url.database, "construction_risk_db")
-        finally:
-            engine.dispose()
-
-    def test_connectivity_check_succeeds_with_mock_engine(self) -> None:
-        engine = MagicMock()
-        connection = engine.connect.return_value.__enter__.return_value
-
-        self.assertTrue(check_database_connection(engine))
+    def test_connectivity_success_with_fake_connection_only(self):
+        engine = Mock()
+        connection = Mock()
+        engine.connect.return_value.__enter__ = Mock(return_value=connection)
+        engine.connect.return_value.__exit__ = Mock(return_value=False)
+        self.assertTrue(db.check_database_connection(engine))
         connection.execute.assert_called_once()
+        engine.dispose.assert_not_called()
 
-    def test_connectivity_check_returns_false_for_database_error(self) -> None:
-        engine = MagicMock()
-        engine.connect.side_effect = SQLAlchemyError("database unavailable")
+    def test_connectivity_failure_with_fake_engine_only(self):
+        from sqlalchemy.exc import SQLAlchemyError
+        engine = Mock()
+        engine.connect.side_effect = SQLAlchemyError("synthetic failure")
+        self.assertFalse(db.check_database_connection(engine))
+        engine.dispose.assert_not_called()
 
-        self.assertFalse(check_database_connection(engine))
-
-    def test_get_engine_reuses_cached_instance_when_url_has_password(self) -> None:
-        db_url_with_pass = "postgresql+psycopg://risk_admin:super_secret_p@ss_99@localhost:5432/risk_db"
-
-        with patch.dict(os.environ, {"DATABASE_URL": db_url_with_pass}):
-            engine_1 = get_engine()
-            self.assertIsNotNone(engine_1)
-            engine_2 = get_engine()
-            self.assertIs(engine_1, engine_2)
-
-            factory_1 = get_session_factory()
-            self.assertIsNotNone(factory_1)
-            factory_2 = get_session_factory()
-            self.assertIs(factory_1, factory_2)
-
-    def test_get_engine_recreates_and_disposes_previous_when_url_changes(self) -> None:
-        url_1 = "postgresql+psycopg://user1:pass1@localhost:5432/db1"
-        url_2 = "postgresql+psycopg://user2:pass2@localhost:5432/db2"
-
-        with patch.dict(os.environ, {"DATABASE_URL": url_1}):
-            engine_1 = get_engine()
-            self.assertIsNotNone(engine_1)
-
-        with patch.object(engine_1, "dispose", wraps=engine_1.dispose) as mock_dispose:
-            with patch.dict(os.environ, {"DATABASE_URL": url_2}):
-                engine_2 = get_engine()
-                self.assertIsNotNone(engine_2)
-                self.assertIsNot(engine_1, engine_2)
-                mock_dispose.assert_called_once()
-
-    def test_get_engine_returns_none_and_cleans_up_when_unset(self) -> None:
-        url = "postgresql+psycopg://user:pass@localhost:5432/db"
-        with patch.dict(os.environ, {"DATABASE_URL": url}):
-            engine = get_engine()
-            self.assertIsNotNone(engine)
-
-        with patch.object(engine, "dispose", wraps=engine.dispose) as mock_dispose:
-            with patch.dict(os.environ, {}, clear=True):
-                self.assertIsNone(get_engine())
-                mock_dispose.assert_called_once()
-                self.assertIsNone(get_session_factory())
+    def test_runtime_provider_independent_of_working_directory(self):
+        fake_path = Mock()
+        fake_path.read_text.return_value = "DATABASE_URL=" + VALID + "\n"
+        with patch.object(db, "ENV_FILE_PATH", fake_path), patch.object(db.os, "environ", {}):
+            with patch.object(Path, "cwd", side_effect=AssertionError("cwd must not determine configuration")):
+                self.assertEqual(db.get_database_url().database, "safesite_local")
+        fake_path.read_text.assert_called_once_with(encoding="utf-8-sig")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

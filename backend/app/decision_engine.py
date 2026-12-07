@@ -6,12 +6,11 @@ from the absence of a positive PPE detection. The v1 band-to-outcome table is
 an application policy pending mentor approval, not a scoring or OSHA rule.
 """
 
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Literal, Sequence
 
 from .models import DetectedHazard, HazardAssessment
-from .scoring import risk_band as band_for_score
+from .risk_validation import RiskInputError, match_risk_inputs
 
 
 Outcome = Literal["alert", "warning", "no_alert", "pending"]
@@ -60,42 +59,25 @@ def evaluate_safety_decision(
 ) -> SafetyDecision:
     """Decide once from explicit findings and matching completed assessments.
 
-    Matching uses type, label, and occurrence order; duplicate findings are
-    retained. Any missing/inconsistent score leaves the *overall* result
+    Matching uses observation, type, label, confidence and multiplicity;
+    duplicate findings are retained. Any missing/inconsistent score leaves the *overall* result
     pending, even if another finding has a completed high score.
     """
     if not detection_complete or findings is None or assessments is None:
         return SafetyDecision("pending", "Detection or assessment data is incomplete.", None, "pending", ())
 
-    finding_counts = Counter((h.hazard_type, h.source_label) for h in findings)
-    assessment_counts = Counter((a.hazard_type, a.source_label) for a in assessments)
-    unmatched_assessments = any(
-        assessment_counts[key] > finding_counts[key] for key in assessment_counts
-    )
-
-    pool: dict[tuple[str, str], list[HazardAssessment]] = defaultdict(list)
-    for assessment in assessments:
-        pool[(assessment.hazard_type, assessment.source_label)].append(assessment)
-    for values in pool.values():
-        values.sort(key=lambda a: (a.detection_confidence if a.detection_confidence is not None else -1, a.risk_score))
+    try:
+        matches = match_risk_inputs(findings, assessments)
+    except RiskInputError as error:
+        return SafetyDecision("pending", f"Invalid risk input: {error}.", None, "pending", ())
 
     evidence: list[DecisionEvidence] = []
-    incomplete = unmatched_assessments
-    for finding in sorted(findings, key=lambda h: (h.hazard_type, h.source_label, h.detection_confidence if h.detection_confidence is not None else -1)):
-        candidates = pool[(finding.hazard_type, finding.source_label)]
-        match_index = next(
-            (index for index, item in enumerate(candidates)
-             if item.detection_confidence == finding.detection_confidence),
-            0,
-        )
-        assessment = candidates.pop(match_index) if candidates else None
-        valid = (
-            assessment is not None
-            and assessment.risk_band in BAND_POLICY
-            and isinstance(assessment.risk_score, int)
-            and 1 <= assessment.risk_score <= 100
-            and band_for_score(assessment.risk_score) == assessment.risk_band
-        )
+    incomplete = False
+    ordered = sorted(zip(findings, matches), key=lambda pair: (
+        pair[0].hazard_type, pair[0].source_label,
+        pair[0].detection_confidence if pair[0].detection_confidence is not None else -1))
+    for finding, assessment in ordered:
+        valid = assessment is not None
         if not valid:
             incomplete = True
         evidence.append(DecisionEvidence(

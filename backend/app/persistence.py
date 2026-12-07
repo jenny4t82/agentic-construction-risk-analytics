@@ -18,6 +18,7 @@ from .decision_engine import SafetyDecision, evaluate_safety_decision
 from .detector import normalize_detection_label
 from .models import DetectedHazard, HazardAssessment, NormalizedObservation
 from .risk_agent import LABEL_TO_HAZARD, SiteRiskAgent
+from .risk_validation import RiskInputError, match_risk_inputs
 
 
 def _decision_payload(decision: SafetyDecision) -> dict[str, Any]:
@@ -33,6 +34,7 @@ def _domain_hazard(record: DetectedHazardRecord) -> DetectedHazard:
         observation_id=record.observation_id,
         hazard_type=record.hazard_type,
         source_label=record.source_label,
+        detected_hazard_id=record.detected_hazard_id,
         detection_confidence=(
             float(record.detection_confidence)
             if record.detection_confidence is not None else None
@@ -44,12 +46,11 @@ def _completed_domain_assessment(
     record: DetectedHazardRecord, hazard: DetectedHazard
 ) -> Optional[HazardAssessment]:
     latest = max(record.assessments, key=lambda item: item.assessment_version, default=None)
-    if latest is None or latest.status != "completed" or any(
-        value is None for value in (
-            latest.severity, latest.likelihood, latest.exposure,
-            latest.risk_score, latest.risk_band,
-        )
-    ):
+    if latest is not None and latest.detected_hazard_id is not None and record.detected_hazard_id is not None and latest.detected_hazard_id != record.detected_hazard_id:
+        raise RiskInputError("assessment_finding_mismatch")
+    if latest is not None and latest.status == "pending" and (latest.risk_score is not None or latest.risk_band is not None):
+        raise RiskInputError("contradictory_pending_assessment")
+    if latest is None or latest.status != "completed":
         return None
     return HazardAssessment(
         observation_id=hazard.observation_id,
@@ -62,6 +63,7 @@ def _completed_domain_assessment(
         risk_band=latest.risk_band,
         detection_confidence=hazard.detection_confidence,
         explanation=latest.explanation or "",
+        detected_hazard_id=record.detected_hazard_id,
     )
 
 
@@ -73,14 +75,24 @@ def _persisted_policy_inputs(
     findings: list[DetectedHazard] = []
     assessments: list[HazardAssessment] = []
     for record in records:
-        if LABEL_TO_HAZARD.get(record.source_label) != record.hazard_type:
-            continue
         hazard = _domain_hazard(record)
         findings.append(hazard)
         assessment = _completed_domain_assessment(record, hazard)
         if assessment is not None:
             assessments.append(assessment)
     return findings, assessments
+
+
+def validate_assessment_replacement(observation, target, replacement):
+    """Validate prospective observation inputs before mutating tracked ORM rows."""
+    findings, assessments = [], []
+    for record in observation.detected_hazards:
+        hazard = _domain_hazard(record)
+        findings.append(hazard)
+        value = replacement if record.detected_hazard_id == target.detected_hazard_id else _completed_domain_assessment(record, hazard)
+        if value is not None:
+            assessments.append(value)
+    match_risk_inputs(findings, assessments, observation_id=observation.observation_id)
 
 
 def build_observation_bundle(
@@ -105,6 +117,11 @@ def build_observation_bundle(
     Completed assessments contain calculated scores, likelihood, exposure, and assessed_at.
     Pending assessments contain null scores/band/assessed_at and explicit missing_inputs.
     """
+    matched_assessments = match_risk_inputs(
+        detected_hazards, assessments, observation_id=observation_id
+    )
+    if any(hazard.detected_hazard_id is not None for hazard in detected_hazards):
+        raise RiskInputError("new_observation_cannot_reassign_persisted_finding")
     conf_decimal = (
         Decimal(str(round(detection_confidence, 4)))
         if detection_confidence is not None
@@ -126,14 +143,6 @@ def build_observation_bundle(
         raw_metadata={**(raw_metadata or {}), "safety_decision": _decision_payload(decision)},
     )
 
-    # Group completed assessments by (hazard_type, source_label) preserving order
-    completed_pool: dict[tuple[str, str], list[Any]] = {}
-    for a in assessments:
-        key = (a.hazard_type, a.source_label)
-        if key not in completed_pool:
-            completed_pool[key] = []
-        completed_pool[key].append(a)
-
     # Identify missing scoring inputs for pending assessments
     missing_inputs: list[str] = []
     if people_count is None:
@@ -150,7 +159,7 @@ def build_observation_bundle(
         else []
     )
 
-    for hazard in detected_hazards:
+    for hazard, matched_assessment in zip(detected_hazards, matched_assessments):
         h_conf = (
             Decimal(str(round(hazard.detection_confidence, 4)))
             if hazard.detection_confidence is not None
@@ -167,21 +176,6 @@ def build_observation_bundle(
             or _evidence_for_hazard(image_detections, hazard.source_label),
         )
         obs_record.detected_hazards.append(hazard_record)
-
-        hazard_key = (hazard.hazard_type, hazard.source_label)
-        candidates = completed_pool.get(hazard_key)
-        matched_assessment = None
-        if candidates:
-            if hazard.detection_confidence is not None:
-                for idx, cand in enumerate(candidates):
-                    if (
-                        cand.detection_confidence is not None
-                        and abs(cand.detection_confidence - hazard.detection_confidence) < 1e-4
-                    ):
-                        matched_assessment = candidates.pop(idx)
-                        break
-            if matched_assessment is None:
-                matched_assessment = candidates.pop(0)
 
         if matched_assessment is not None:
             assessment_record = RiskAssessment(
@@ -285,6 +279,10 @@ def persist_observation_bundle(
     Checks for duplicate observation IDs and flushes changes to ensure foreign keys
     and constraints validate atomically within the session transaction.
     """
+    # Validate before even a query: session.get can autoflush unrelated pending rows.
+    match_risk_inputs(detected_hazards, assessments, observation_id=observation_id)
+    if any(hazard.detected_hazard_id is not None for hazard in detected_hazards):
+        raise RiskInputError("new_observation_cannot_reassign_persisted_finding")
     existing = session.get(Observation, observation_id)
     if existing is not None:
         raise ValueError(f"Observation '{observation_id}' already exists")
@@ -537,6 +535,8 @@ def complete_pending_assessment(
     scored = SiteRiskAgent().assess_hazard(domain_hazard, context)
     if scored is None:
         raise ValueError("Required scoring context remains incomplete")
+
+    validate_assessment_replacement(observation, hazard, scored)
 
     completed_at = datetime.now(timezone.utc)
     for key, value in supplied_missing.items():

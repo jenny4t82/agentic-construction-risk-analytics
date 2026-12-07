@@ -27,7 +27,7 @@ def calculate_risk_score(severity: int, likelihood: int, exposure: int) -> int:
 def risk_band(score: int) -> str:
     """Convert a score from 1–100 into the project's named band."""
 
-    if not 1 <= score <= 100:
+    if isinstance(score, bool) or not isinstance(score, int) or not 1 <= score <= 100:
         raise ValueError("risk score must be between 1 and 100")
     for minimum, maximum, band in RISK_BANDS:
         if minimum <= score <= maximum:
@@ -36,5 +36,20 @@ def risk_band(score: int) -> str:
 
 
 def _validate_scale(name: str, value: int, maximum: int) -> None:
-    if not isinstance(value, int) or not 1 <= value <= maximum:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
         raise ValueError(f"{name} must be an integer from 1 to {maximum}")
+
+
+def validate_assessment_values(assessment) -> None:
+    """Reject contradictory completed values without repairing saved evidence."""
+    score = calculate_risk_score(
+        getattr(assessment, "severity", None),
+        getattr(assessment, "likelihood", None),
+        getattr(assessment, "exposure", None),
+    )
+    supplied = getattr(assessment, "risk_score", None)
+    band = risk_band(supplied)
+    if supplied != score:
+        raise ValueError("risk score does not equal severity * likelihood * exposure")
+    if getattr(assessment, "risk_band", None) != band:
+        raise ValueError("stored risk band does not match risk score")

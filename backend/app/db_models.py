@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Integer,
     Numeric,
@@ -431,4 +432,230 @@ class Alert(Base):
     )
     recommendation: Mapped[SafetyRecommendation | None] = relationship(
         back_populates="alerts"
+    )
+
+
+class WorkAreaPolicyAssignment(Base):
+    """Append-only, versioned policy applicability configuration for a named area."""
+
+    __tablename__ = "work_area_policy_assignments"
+    __table_args__ = (
+        CheckConstraint("applicability IN ('applicable', 'not_applicable')", name="ck_work_area_policy_applicability"),
+        CheckConstraint("verification_state IN ('unverified', 'verified')", name="ck_work_area_policy_verification"),
+        CheckConstraint("revision >= 1", name="ck_work_area_policy_revision"),
+        UniqueConstraint("work_area_key", "rule_id", "policy_version", "revision", name="uq_work_area_policy_revision"),
+    )
+
+    assignment_id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    work_area: Mapped[str] = mapped_column(Text, nullable=False)
+    work_area_key: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    rule_id: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    applicability: Mapped[str] = mapped_column(String(24), nullable=False)
+    source_reference: Mapped[str] = mapped_column(Text, nullable=False)
+    required_components: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    supersedes_assignment_id: Mapped[int | None] = mapped_column(ForeignKey("work_area_policy_assignments.assignment_id", ondelete="RESTRICT"), nullable=True)
+    configured_by_user_id: Mapped[str] = mapped_column(ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False)
+    configured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    verification_state: Mapped[str] = mapped_column(String(24), nullable=False, server_default="unverified")
+    verified_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ComplianceEvaluation(Base):
+    """Immutable saved snapshot of one evaluation request."""
+
+    __tablename__ = "compliance_evaluations"
+    __table_args__ = (
+        UniqueConstraint("created_by_user_id", "idempotency_key", name="uq_compliance_eval_actor_idempotency"),
+        UniqueConstraint("evaluation_id", "observation_id", name="uq_compliance_eval_observation"),
+        CheckConstraint("evaluation_status IN ('completed', 'needs_review')", name="ck_compliance_evaluation_status"),
+    )
+
+    evaluation_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    observation_id: Mapped[str] = mapped_column(ForeignKey("observations.observation_id", ondelete="RESTRICT"), nullable=False, index=True)
+    work_area: Mapped[str | None] = mapped_column(Text, nullable=True)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    evaluation_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    event_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class ComplianceEvaluationResult(Base):
+    """Frozen per-policy result; reviewer decisions are stored separately."""
+
+    __tablename__ = "compliance_evaluation_results"
+    __table_args__ = (
+        CheckConstraint("result IN ('Pass', 'Violation', 'Needs Review', 'Not Applicable')", name="ck_compliance_result_value"),
+        UniqueConstraint("evaluation_id", "check_id", name="uq_compliance_eval_check"),
+    )
+
+    evaluation_result_id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    evaluation_id: Mapped[UUID] = mapped_column(ForeignKey("compliance_evaluations.evaluation_id", ondelete="RESTRICT"), nullable=False, index=True)
+    rule_id: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    policy_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    check_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    result: Mapped[str] = mapped_column(String(24), nullable=False)
+    review_required: Mapped[bool] = mapped_column(nullable=False)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+
+class ComplianceReview(Base):
+    """Append-only reviewer action, separate from the original evaluator result."""
+
+    __tablename__ = "compliance_reviews"
+    __table_args__ = (
+        CheckConstraint("decision IN ('approved', 'rejected', 'more_evidence')", name="ck_compliance_review_decision"),
+        UniqueConstraint("reviewer_user_id", "idempotency_key", name="uq_compliance_review_actor_idempotency"),
+    )
+
+    review_id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    evaluation_result_id: Mapped[int] = mapped_column(ForeignKey("compliance_evaluation_results.evaluation_result_id", ondelete="RESTRICT"), nullable=False, index=True)
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False)
+    decision: Mapped[str] = mapped_column(String(24), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InsuranceIncidentDraft(Base):
+    """Editable current draft; prior submitted revisions are separately retained."""
+
+    __tablename__ = "insurance_incident_drafts"
+    __table_args__ = (
+        CheckConstraint("draft_revision >= 1", name="ck_insurance_draft_revision"),
+    )
+
+    incident_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    observation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("observations.observation_id", ondelete="RESTRICT"), nullable=True, index=True,
+    )
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    draft_revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    severity_evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    financial_inputs: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False,
+    )
+    updated_by_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+
+
+class InsuranceIncidentDraftRevision(Base):
+    """Append-only, idempotent audit snapshot for each accepted draft change."""
+
+    __tablename__ = "insurance_incident_draft_revisions"
+    __table_args__ = (
+        CheckConstraint("revision_number >= 1", name="ck_insurance_draft_revision_number"),
+        CheckConstraint("mutation_type IN ('created', 'updated')", name="ck_insurance_draft_mutation_type"),
+        UniqueConstraint("incident_id", "revision_number", name="uq_insurance_draft_revision"),
+        UniqueConstraint("actor_user_id", "idempotency_key", name="uq_insurance_draft_actor_idempotency"),
+    )
+
+    draft_revision_id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("insurance_incident_drafts.incident_id", ondelete="RESTRICT"), nullable=False, index=True,
+    )
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    mutation_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False,
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    draft_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+
+
+class InsuranceAssessmentSnapshot(Base):
+    """Immutable versioned report snapshot derived from an incident draft."""
+
+    __tablename__ = "insurance_assessment_snapshots"
+    __table_args__ = (
+        CheckConstraint("assessment_version >= 1", name="ck_insurance_assessment_version"),
+        UniqueConstraint("incident_id", "assessment_version", name="uq_insurance_assessment_version"),
+        UniqueConstraint("created_by_user_id", "idempotency_key", name="uq_insurance_assessment_actor_idempotency"),
+        CheckConstraint("compliance_evaluation_id IS NULL OR observation_id IS NOT NULL", name="ck_insurance_compliance_observation"),
+        CheckConstraint("draft_revision_number >= 1", name="ck_insurance_assessment_draft_revision"),
+        ForeignKeyConstraint(
+            ["compliance_evaluation_id", "observation_id"],
+            ["compliance_evaluations.evaluation_id", "compliance_evaluations.observation_id"],
+            name="fk_insurance_compliance_observation", ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["incident_id", "draft_revision_number"],
+            ["insurance_incident_draft_revisions.incident_id", "insurance_incident_draft_revisions.revision_number"],
+            name="fk_insurance_assessment_draft_revision", ondelete="RESTRICT",
+        ),
+    )
+
+    assessment_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("insurance_incident_drafts.incident_id", ondelete="RESTRICT"), nullable=False, index=True,
+    )
+    assessment_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    draft_revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    observation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("observations.observation_id", ondelete="RESTRICT"), nullable=True, index=True,
+    )
+    compliance_evaluation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("compliance_evaluations.evaluation_id", ondelete="RESTRICT"), nullable=True, index=True,
+    )
+    report_schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    severity_rule_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    exposure_rule_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    report_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    source_references: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False,
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
+    )
+
+
+class InsuranceHumanReview(Base):
+    """Append-only review action; it never modifies its assessment snapshot."""
+
+    __tablename__ = "insurance_human_reviews"
+    __table_args__ = (
+        CheckConstraint(
+            "decision IN ('reviewed', 'more_information_required')",
+            name="ck_insurance_human_review_decision",
+        ),
+        UniqueConstraint("reviewer_user_id", "idempotency_key", name="uq_insurance_review_actor_idempotency"),
+    )
+
+    review_id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    assessment_id: Mapped[UUID] = mapped_column(
+        ForeignKey("insurance_assessment_snapshots.assessment_id", ondelete="RESTRICT"), nullable=False, index=True,
+    )
+    reviewer_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False,
+    )
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(),
     )

@@ -19,6 +19,12 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from app.database import create_database_engine
+from app.db_models import Base
+from backend.tests.postgres_test_safety import (
+    assert_empty_test_database,
+    assert_test_schema_owned_by_run,
+    validate_test_database_url,
+)
 
 
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
@@ -33,22 +39,55 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        assert TEST_DATABASE_URL is not None
-        cls.engine = create_database_engine(TEST_DATABASE_URL)
-        alembic_config = Config(
-            str(Path(__file__).parents[2] / "alembic.ini")
-        )
-        with patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL}):
-            command.upgrade(alembic_config, "head")
+        test_url = validate_test_database_url(TEST_DATABASE_URL)
+        assert test_url.username is not None
+        cls.test_database_url = test_url.render_as_string(hide_password=False)
+        cls.test_username = test_url.username
+        cls.engine = create_database_engine(cls.test_database_url)
+        cls._migration_completed = False
+        try:
+            assert_empty_test_database(cls.engine, expected_user=cls.test_username)
+            alembic_config = Config(
+                str(Path(__file__).parents[2] / "alembic.ini")
+            )
+            with patch.dict(os.environ, {"DATABASE_URL": cls.test_database_url}):
+                command.upgrade(alembic_config, "head")
+            cls._migration_completed = True
+        except Exception:
+            cls.engine.dispose()
+            raise
 
     @classmethod
     def tearDownClass(cls) -> None:
-        alembic_config = Config(
-            str(Path(__file__).parents[2] / "alembic.ini")
+        try:
+            if getattr(cls, "_migration_completed", False):
+                from app.db_models import Base
+
+                assert_test_schema_owned_by_run(
+                    cls.engine,
+                    expected_user=cls.test_username,
+                    expected_tables=set(Base.metadata.tables),
+                    expected_revision="0005_insurance_persistence",
+                )
+                alembic_config = Config(
+                    str(Path(__file__).parents[2] / "alembic.ini")
+                )
+                with patch.dict(os.environ, {"DATABASE_URL": cls.test_database_url}):
+                    command.downgrade(alembic_config, "base")
+                assert_empty_test_database(cls.engine, expected_user=cls.test_username)
+        finally:
+            if hasattr(cls, "engine"):
+                cls.engine.dispose()
+
+    def setUp(self) -> None:
+        from app.db_models import Base
+
+        assert_test_schema_owned_by_run(
+            self.engine,
+            expected_user=self.test_username,
+            expected_tables=set(Base.metadata.tables),
+            expected_revision="0005_insurance_persistence",
         )
-        with patch.dict(os.environ, {"DATABASE_URL": TEST_DATABASE_URL or ""}):
-            command.downgrade(alembic_config, "base")
-        cls.engine.dispose()
 
     def test_initial_schema_tables_exist(self) -> None:
         table_names = set(inspect(self.engine).get_table_names())
@@ -410,6 +449,337 @@ class PostgreSQLIntegrationTests(unittest.TestCase):
             record = session.get(Observation, observation_id)
             self.assertEqual(len(record.alerts), 1)
             self.assertEqual(len(record.detected_hazards[0].assessments), 1)
+
+    def _compliance_client(self, role: str):
+        """Create a disposable authenticated user for compliance API tests."""
+        from fastapi.testclient import TestClient
+        from app.auth import hash_password, issue_access_token
+        from app.database import get_db
+        from app.db_models import UserAccount
+        from app.main import app
+
+        SessionLocal = sessionmaker(bind=self.engine)
+        user_id = str(uuid4())
+        with SessionLocal.begin() as session:
+            session.add(UserAccount(
+                user_id=user_id,
+                email=f"{user_id}@example.test",
+                password_hash=hash_password("integration-test-password"),
+                role=role,
+                is_active=True,
+            ))
+
+        def disposable_db():
+            with SessionLocal.begin() as session:
+                yield session
+
+        app.dependency_overrides[get_db] = disposable_db
+        self.addCleanup(app.dependency_overrides.clear)
+        secret = patch.dict(os.environ, {"SAFESITE_JWT_SECRET": "integration-test-secret-" * 3})
+        secret.start()
+        self.addCleanup(secret.stop)
+        token = issue_access_token(user_id)
+        return TestClient(app), {"Authorization": f"Bearer {token}"}, user_id
+
+    def _seed_compliance_observation(self) -> tuple[str, int, int]:
+        """Persist one synthetic observation, finding, assessment and alert."""
+        from app.db_models import Alert, Observation
+        from app.models import DetectedHazard, HazardAssessment
+        from app.persistence import persist_observation_bundle
+
+        observation_id = "compliance-integration-" + uuid4().hex
+        SessionLocal = sessionmaker(bind=self.engine)
+        with SessionLocal.begin() as session:
+            observation = persist_observation_bundle(
+                session=session,
+                observation_id=observation_id,
+                timestamp=datetime.now(timezone.utc),
+                source="compliance-integration-test",
+                work_area="Compliance Test Zone",
+                people_count=2,
+                duration_minutes=25,
+                repeated_count=1,
+                detected_hazards=[DetectedHazard(
+                    observation_id=observation_id,
+                    hazard_type="missing_safety_helmet",
+                    source_label="no_helmet",
+                    detection_confidence=0.91,
+                )],
+                assessments=[HazardAssessment(
+                    observation_id=observation_id,
+                    hazard_type="missing_safety_helmet",
+                    source_label="no_helmet",
+                    severity=5,
+                    likelihood=2,
+                    exposure=2,
+                    risk_score=20,
+                    risk_band="Moderate",
+                    detection_confidence=0.91,
+                    explanation="Synthetic integration fixture",
+                )],
+                raw_metadata={"image": {
+                    "sha256": "synthetic-fixture",
+                    "detections": [{"class_name": "NO-Hardhat", "confidence": 0.91, "box": [1, 2, 3, 4]}],
+                }},
+            )
+            session.flush()
+            hazard_id = observation.detected_hazards[0].detected_hazard_id
+            assessment_id = observation.detected_hazards[0].assessments[0].assessment_id
+            alert = Alert(
+                observation_id=observation_id,
+                detected_hazard_id=hazard_id,
+                assessment_id=assessment_id,
+                alert_type="missing_safety_helmet",
+                message="Synthetic compliance integration alert",
+                status="acknowledged",
+                acknowledged_at=datetime.now(timezone.utc),
+            )
+            session.add(alert)
+            session.flush()
+            alert_id = alert.alert_id
+        with SessionLocal() as session:
+            self.assertIsNotNone(session.get(Observation, observation_id))
+        return observation_id, hazard_id, alert_id
+
+    def test_compliance_assignment_evaluation_review_and_history_persist(self) -> None:
+        """Exercise policy setup, evaluation snapshots, idempotency and review history."""
+        from app.db_models import (
+            Alert,
+            ComplianceEvaluation,
+            ComplianceEvaluationResult,
+            ComplianceReview,
+            Observation,
+            WorkAreaPolicyAssignment,
+        )
+
+        observation_id, hazard_id, alert_id = self._seed_compliance_observation()
+        officer, officer_headers, officer_id = self._compliance_client("safety_officer")
+        admin, admin_headers, admin_id = self._compliance_client("admin")
+        SessionLocal = sessionmaker(bind=self.engine)
+
+        original_observation_and_alert = None
+        with SessionLocal() as session:
+            observation = session.get(Observation, observation_id)
+            alert = session.get(Alert, alert_id)
+            self.assertIsNotNone(observation)
+            self.assertIsNotNone(alert)
+            original_observation_and_alert = (
+                observation.observation_id,
+                observation.raw_metadata,
+                observation.detected_hazards[0].detected_hazard_id,
+                observation.detected_hazards[0].assessments[0].risk_score,
+                alert.alert_id,
+                alert.status,
+                alert.acknowledged_at,
+            )
+
+        assignment_payload = {
+            "work_area": "Compliance Test Zone",
+            "rule_id": "C001",
+            "applicability": "applicable",
+            "source_reference": "synthetic-project-policy-fixture",
+        }
+        configured = officer.post(
+            "/compliance/work-area-policies", json=assignment_payload, headers=officer_headers,
+        )
+        self.assertEqual(configured.status_code, 201, configured.text)
+        configured_assignment = configured.json()
+        self.assertEqual(configured_assignment["verification_state"], "unverified")
+        self.assertEqual(configured_assignment["configured_by_user_id"], officer_id)
+        identical_retry = officer.post(
+            "/compliance/work-area-policies", json=assignment_payload, headers=officer_headers,
+        )
+        self.assertEqual(identical_retry.status_code, 201, identical_retry.text)
+        self.assertEqual(identical_retry.json()["assignment_id"], configured_assignment["assignment_id"])
+
+        verified = admin.post(
+            f"/compliance/work-area-policies/{configured_assignment['assignment_id']}/verify",
+            headers=admin_headers,
+        )
+        self.assertEqual(verified.status_code, 200, verified.text)
+        verified_assignment = verified.json()
+        self.assertEqual(verified_assignment["verification_state"], "verified")
+        self.assertEqual(verified_assignment["verified_by_user_id"], admin_id)
+        self.assertEqual(verified_assignment["supersedes_assignment_id"], configured_assignment["assignment_id"])
+        verified_retry = admin.post(
+            f"/compliance/work-area-policies/{configured_assignment['assignment_id']}/verify",
+            headers=admin_headers,
+        )
+        self.assertEqual(verified_retry.status_code, 200, verified_retry.text)
+        self.assertEqual(verified_retry.json()["assignment_id"], verified_assignment["assignment_id"])
+
+        evaluation_request = {"idempotency_key": "pg-compliance-eval-001"}
+        evaluation_url = f"/compliance/observations/{observation_id}/evaluations"
+        saved = officer.post(evaluation_url, json=evaluation_request, headers=officer_headers)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        payload = saved.json()
+        self.assertEqual(payload["observation_id"], observation_id)
+        self.assertEqual(payload["event_snapshot"]["observation"]["observation_id"], observation_id)
+        helmet_result = next(item for item in payload["results"] if item["rule_id"] == "C001")
+        self.assertEqual(helmet_result["result"], "Violation")
+        references = helmet_result["snapshot"]["evidence_references"]
+        self.assertTrue(any(item.get("detected_hazard_id") == hazard_id for item in references))
+        self.assertTrue(any(item.get("alert_id") == alert_id and item.get("status") == "acknowledged" for item in references))
+        self.assertTrue(any(item.get("kind") == "risk_assessment" for item in references))
+
+        retried = officer.post(evaluation_url, json=evaluation_request, headers=officer_headers)
+        self.assertEqual(retried.status_code, 201, retried.text)
+        self.assertEqual(retried.json()["evaluation_id"], payload["evaluation_id"])
+        retrieved = officer.get(f"/compliance/evaluations/{payload['evaluation_id']}", headers=officer_headers)
+        self.assertEqual(retrieved.status_code, 200, retrieved.text)
+        self.assertEqual(len(retrieved.json()["results"]), 12)
+
+        review_request = {
+            "idempotency_key": "pg-compliance-review-001",
+            "decision": "more_evidence",
+            "note": "Synthetic reviewer requests an inspection record.",
+            "evidence_reference": "synthetic-inspection-fixture",
+        }
+        review_url = f"/compliance/evaluation-results/{helmet_result['evaluation_result_id']}/reviews"
+        review = officer.post(review_url, json=review_request, headers=officer_headers)
+        self.assertEqual(review.status_code, 201, review.text)
+        review_retry = officer.post(review_url, json=review_request, headers=officer_headers)
+        self.assertEqual(review_retry.status_code, 201, review_retry.text)
+        self.assertEqual(review_retry.json()["review_id"], review.json()["review_id"])
+
+        second_review_request = {
+            **review_request,
+            "idempotency_key": "pg-compliance-review-002",
+            "decision": "rejected",
+            "note": "Synthetic reviewer records that evidence remains insufficient.",
+        }
+        second_review = officer.post(review_url, json=second_review_request, headers=officer_headers)
+        self.assertEqual(second_review.status_code, 201, second_review.text)
+        history_url = f"/compliance/evaluation-results/{helmet_result['evaluation_result_id']}/reviews"
+        history = officer.get(history_url, headers=officer_headers)
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual([item["review_id"] for item in history.json()["items"]], [
+            review.json()["review_id"], second_review.json()["review_id"],
+        ])
+        self.assertEqual(history.json()["total"], 2)
+
+        with SessionLocal() as session:
+            evaluation_rows = session.query(ComplianceEvaluation).filter_by(created_by_user_id=officer_id).all()
+            self.assertEqual(len([row for row in evaluation_rows if row.idempotency_key == evaluation_request["idempotency_key"]]), 1)
+            result_rows = session.query(ComplianceEvaluationResult).filter_by(evaluation_id=payload["evaluation_id"]).all()
+            self.assertEqual(len(result_rows), 12)
+            persisted_reviews = session.query(ComplianceReview).filter_by(
+                evaluation_result_id=helmet_result["evaluation_result_id"],
+            ).order_by(ComplianceReview.review_id).all()
+            self.assertEqual(len(persisted_reviews), 2)
+            # Reviewer actions append history; they do not rewrite the saved evaluator result.
+            saved_helmet_result = next(row for row in result_rows if row.rule_id == "C001")
+            self.assertEqual(saved_helmet_result.snapshot["result"], "Violation")
+            observation = session.get(Observation, observation_id)
+            alert = session.get(Alert, alert_id)
+            final_observation_and_alert = (
+                observation.observation_id,
+                observation.raw_metadata,
+                observation.detected_hazards[0].detected_hazard_id,
+                observation.detected_hazards[0].assessments[0].risk_score,
+                alert.alert_id,
+                alert.status,
+                alert.acknowledged_at,
+            )
+            self.assertEqual(final_observation_and_alert, original_observation_and_alert)
+            assignment_count = session.query(WorkAreaPolicyAssignment).filter_by(
+                work_area_key="compliance test zone", rule_id="C001",
+            ).count()
+            self.assertEqual(assignment_count, 2)  # unverified + verified append-only revisions
+
+    def test_compliance_configuration_and_review_reject_unauthorized_users(self) -> None:
+        from app.db_models import (
+            Alert,
+            ComplianceEvaluation,
+            ComplianceEvaluationResult,
+            ComplianceReview,
+            Observation,
+            UserAccount,
+            WorkAreaPolicyAssignment,
+        )
+
+        observation_id, _hazard_id, alert_id = self._seed_compliance_observation()
+        officer, officer_headers, _officer_id = self._compliance_client("safety_officer")
+        client, headers, user_id = self._compliance_client("user")
+        SessionLocal = sessionmaker(bind=self.engine)
+        assignment_payload = {
+            "work_area": "Compliance Test Zone",
+            "rule_id": "C001",
+            "applicability": "applicable",
+            "source_reference": "synthetic-policy-fixture",
+        }
+
+        # Create reviewable records as an authorized officer. The regular user
+        # below may attempt actions against these records but must not change them.
+        configured = officer.post(
+            "/compliance/work-area-policies", json=assignment_payload, headers=officer_headers,
+        )
+        self.assertEqual(configured.status_code, 201, configured.text)
+        assignment_id = configured.json()["assignment_id"]
+        evaluation = officer.post(
+            f"/compliance/observations/{observation_id}/evaluations",
+            json={"idempotency_key": "pg-authorized-evaluation-001"},
+            headers=officer_headers,
+        )
+        self.assertEqual(evaluation.status_code, 201, evaluation.text)
+        result = next(row for row in evaluation.json()["results"] if row["rule_id"] == "C001")
+        self.assertEqual(result["result"], "Needs Review")
+        result_id = result["evaluation_result_id"]
+
+        def scoped_state():
+            with SessionLocal() as session:
+                observation = session.get(Observation, observation_id)
+                alert = session.get(Alert, alert_id)
+                return {
+                    "assignments": session.query(WorkAreaPolicyAssignment).filter_by(
+                        work_area_key="compliance test zone", rule_id="C001",
+                    ).count(),
+                    "assignment_state": session.get(WorkAreaPolicyAssignment, assignment_id).verification_state,
+                    "evaluations": session.query(ComplianceEvaluation).filter_by(
+                        observation_id=observation_id,
+                    ).count(),
+                    "results": session.query(ComplianceEvaluationResult).filter_by(
+                        evaluation_id=evaluation.json()["evaluation_id"],
+                    ).count(),
+                    "reviews": session.query(ComplianceReview).filter_by(
+                        evaluation_result_id=result_id,
+                    ).count(),
+                    "observation": (
+                        observation.observation_id,
+                        observation.raw_metadata,
+                        observation.detected_hazards[0].assessments[0].risk_score,
+                    ),
+                    "alert": (alert.alert_id, alert.status, alert.acknowledged_at),
+                }
+
+        before = scoped_state()
+        self.assertIsNotNone(before)
+
+        rejected_actions = [
+            client.post("/compliance/work-area-policies", json={
+                **assignment_payload, "source_reference": "unauthorized-policy-change",
+            }, headers=headers),
+            client.post(f"/compliance/work-area-policies/{assignment_id}/verify", headers=headers),
+            client.post(
+                f"/compliance/observations/{observation_id}/evaluations",
+                json={"idempotency_key": "pg-unauthorized-evaluation"}, headers=headers,
+            ),
+            client.post(
+                f"/compliance/evaluation-results/{result_id}/reviews",
+                json={
+                    "idempotency_key": "pg-unauthorized-review",
+                    "decision": "approved",
+                    "note": "Synthetic unauthorized review attempt.",
+                },
+                headers=headers,
+            ),
+        ]
+        self.assertEqual([response.status_code for response in rejected_actions], [403, 403, 403, 403])
+        self.assertEqual(client.get("/compliance/policies").status_code, 401)
+        after = scoped_state()
+        self.assertEqual(after, before)
+        with SessionLocal() as session:
+            self.assertIsNotNone(session.get(UserAccount, user_id))
 
 
 if __name__ == "__main__":

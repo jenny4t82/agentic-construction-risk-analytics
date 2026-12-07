@@ -20,6 +20,12 @@ from .risk_agent import LABEL_TO_HAZARD
 SUPPORTED_VIOLATION_LABELS = frozenset(LABEL_TO_HAZARD)
 RISK_LEVELS = ("Low", "Moderate", "High", "Critical", "pending")
 UNRESOLVED_ALERT_STATUSES = frozenset({"open", "acknowledged"})
+ZONE_RISK_SUMMARY_VERSION = "zone-risk-summary-v1"
+ZONE_RISK_SUMMARY_METHODOLOGY = (
+    "Highest valid latest overall observation risk score among distinct observations "
+    "with supported PPE findings; score and band come from overall_risk_summary. "
+    "Frequency is reported separately and is not used to classify risk."
+)
 
 
 @dataclass(frozen=True)
@@ -48,6 +54,10 @@ class AreaMetric:
     alert_status_counts: dict[str, int]
     unresolved_individual_alert_count: int
     safety_case_count: int
+    highest_observation_risk_score: int | None
+    highest_observation_risk_band: str | None
+    highest_observation_risk_provisional: bool
+    highest_risk_observation_ids: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,8 @@ class SafetyAnalytics:
     alert_status_counts: dict[str, int]
     all_unresolved_alert_count: int
     safety_case_count: int
+    zone_risk_summary_version: str
+    zone_risk_summary_methodology: str
 
 
 @dataclass(frozen=True)
@@ -269,8 +281,10 @@ def _area_metric(work_area: str, records: list[DetectedHazardRecord]) -> AreaMet
     observations = {record.observation_id: record.observation for record in records if record.observation is not None}
     observation_risk_distribution = {"Low": 0, "Moderate": 0, "High": 0, "Critical": 0, "pending": 0, "incomplete": 0, "no_supported_findings": 0}
     provisional_observation_count = 0
+    observation_risk_summaries: dict[str, dict] = {}
     for observation in observations.values():
         summary = overall_risk_summary(observation)
+        observation_risk_summaries[observation.observation_id] = summary
         band = summary["overall_risk_band"]
         if band:
             observation_risk_distribution[band] += 1
@@ -281,6 +295,21 @@ def _area_metric(work_area: str, records: list[DetectedHazardRecord]) -> AreaMet
         else:
             observation_risk_distribution["incomplete"] += 1
         provisional_observation_count += int(summary["overall_risk_provisional"])
+    highest_score = max(
+        (summary["overall_risk_score"] for summary in observation_risk_summaries.values()
+         if summary["overall_risk_score"] is not None),
+        default=None,
+    )
+    highest_summaries = {
+        observation_id: summary
+        for observation_id, summary in observation_risk_summaries.items()
+        if highest_score is not None and summary["overall_risk_score"] == highest_score
+    }
+    zone_risk_provisional = bool(
+        provisional_observation_count
+        or observation_risk_distribution["pending"]
+        or observation_risk_distribution["incomplete"]
+    )
     results = [latest_assessment_result(record) for record in records]
     alert_by_id = {alert.alert_id: alert for observation in observations.values() for alert in observation.alerts}
     alert_by_id.update({alert.alert_id: alert for record in records for alert in record.alerts})
@@ -304,6 +333,13 @@ def _area_metric(work_area: str, records: list[DetectedHazardRecord]) -> AreaMet
         alert_status_counts=alert_counts,
         unresolved_individual_alert_count=alert_counts["open"] + alert_counts["acknowledged"],
         safety_case_count=len({observation.observation_id for observation in observations.values() if observation.alerts} | {record.observation_id for record in records if record.alerts}),
+        highest_observation_risk_score=highest_score,
+        highest_observation_risk_band=(
+            highest_summaries[min(highest_summaries)]["overall_risk_band"]
+            if highest_summaries else None
+        ),
+        highest_observation_risk_provisional=zone_risk_provisional,
+        highest_risk_observation_ids=tuple(sorted(highest_summaries)),
     )
 
 
@@ -389,6 +425,8 @@ def summarize_violation_records(
         alert_status_counts=all_alert_status_counts,
         all_unresolved_alert_count=all_alert_status_counts["open"] + all_alert_status_counts["acknowledged"],
         safety_case_count=len({observation.observation_id for observation in observation_records.values() if observation.alerts} | {record.observation_id for record in relevant_records if record.alerts}),
+        zone_risk_summary_version=ZONE_RISK_SUMMARY_VERSION,
+        zone_risk_summary_methodology=ZONE_RISK_SUMMARY_METHODOLOGY,
     )
 
 

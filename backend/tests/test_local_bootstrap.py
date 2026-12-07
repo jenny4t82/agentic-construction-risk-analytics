@@ -31,11 +31,12 @@ class LocalBootstrapTests(unittest.TestCase):
 
     def test_local_database_guard_and_current_migration_head(self) -> None:
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://local:local@127.0.0.1:5432/existing"}):
-            self.assertEqual(local_database_url(), "postgresql://local:local@127.0.0.1:5432/safesite_local")
-        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://local:local@remote.example/existing"}):
-            with self.assertRaisesRegex(ValueError, "local PostgreSQL"):
+            with self.assertRaisesRegex(ValueError, "target is not permitted"):
                 local_database_url()
-        self.assertEqual(migration_head(), "0003_alert_dismissed_at")
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://local:local@remote.example/existing"}):
+            with self.assertRaisesRegex(ValueError, "host is not permitted"):
+                local_database_url()
+        self.assertEqual(migration_head(), "0006_insurance_integrity")
 
     def test_idempotent_accounts_and_roles(self) -> None:
         with Session(self.engine) as session:

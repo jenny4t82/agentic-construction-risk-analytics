@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,17 +11,19 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-# Keep unit tests stateless even when the developer's root .env is present.
-os.environ["DATABASE_URL"] = ""
-
 from app.main import app
 from app.auth import get_current_user
+from app.database import get_db
 
 
 class ApiTests(unittest.TestCase):
     def setUp(self) -> None:
+        overrides = patch.dict(app.dependency_overrides)
+        overrides.start()
+        self.addCleanup(overrides.stop)
         self.client = TestClient(app)
         app.dependency_overrides[get_current_user] = lambda: object()
+        app.dependency_overrides[get_db] = lambda: None
 
     def tearDown(self) -> None:
         app.dependency_overrides.clear()

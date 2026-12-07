@@ -36,9 +36,10 @@ def hazard(observation_id: str, label: str = "no_helmet") -> DetectedHazard:
 
 
 def scored(item: DetectedHazard, score: int, band: str) -> HazardAssessment:
+    factors = next((s,l,e) for s in range(1,6) for l in range(1,6) for e in range(1,5) if s*l*e==score)
     return HazardAssessment(
         item.observation_id, item.hazard_type, item.source_label,
-        5, 4, 2, score, band, item.detection_confidence, "scored from inputs",
+        *factors, score, band, item.detection_confidence, "scored from inputs",
     )
 
 
@@ -55,7 +56,7 @@ def bundle(
 
 class AlertPolicyPersistenceTests(unittest.TestCase):
     def test_high_and_critical_create_actionable_alerts_with_lineage(self):
-        for score, band, priority in ((40, "High", "high"), (70, "Critical", "urgent")):
+        for score, band, priority in ((40, "High", "high"), (75, "Critical", "urgent")):
             with self.subTest(band=band):
                 item = hazard(f"obs-{band}")
                 record = bundle(item.observation_id, [item], [scored(item, score, band)])
@@ -74,7 +75,7 @@ class AlertPolicyPersistenceTests(unittest.TestCase):
                 json.dumps(alert.detected_hazard.evidence)
 
     def test_low_moderate_warning_persists_without_actionable_alert(self):
-        for score, band in ((19, "Low"), (20, "Moderate")):
+        for score, band in ((10, "Low"), (20, "Moderate")):
             with self.subTest(band=band):
                 item = hazard(f"obs-{band}")
                 record = bundle(item.observation_id, [item], [scored(item, score, band)])
@@ -105,7 +106,7 @@ class AlertPolicyPersistenceTests(unittest.TestCase):
     def test_mixed_risk_alerts_only_alert_grade_findings(self):
         high = hazard("obs-mixed")
         low = hazard("obs-mixed", "no_mask")
-        record = bundle("obs-mixed", [high, low], [scored(high, 40, "High"), scored(low, 19, "Low")])
+        record = bundle("obs-mixed", [high, low], [scored(high, 40, "High"), scored(low, 10, "Low")])
         self.assertEqual(len(record.detected_hazards), 2)
         self.assertEqual(len(record.alerts), 1)
         self.assertEqual(record.alerts[0].alert_type, high.hazard_type)

@@ -47,7 +47,10 @@ def observation(name, area, when, label="no_helmet", outcome="warning", hazard_i
         hazard.assessments = [RiskAssessment(
             assessment_id=hazard_id + 100, assessment_version=1,
             status="pending" if outcome == "pending" else "completed",
-            risk_band=None if outcome == "pending" else "Moderate",
+            severity=None if outcome == "pending" else 3,
+            likelihood=None if outcome == "pending" else 3,
+            exposure=None if outcome == "pending" else 2,
+            risk_band=None if outcome == "pending" else "Low",
             risk_score=None if outcome == "pending" else 18,
             scoring_rule_version="milestone1-v1",
         )]
@@ -90,7 +93,7 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(result["summary"]["pending_assessments"], 1)
         self.assertEqual(result["summary"]["resolved_alerts"], 1)
         self.assertEqual(result["risk_distribution"]["pending"], 1)
-        self.assertEqual(result["risk_distribution"]["Moderate"], 4)
+        self.assertEqual(result["risk_distribution"]["Low"], 4)
         self.assertEqual(result["validated_finding_risk_distribution"]["Low"], 4)
         self.assertEqual(result["validated_finding_risk_distribution"]["Moderate"], 0)
         self.assertEqual(result["assessment_status_counts"], {
@@ -109,23 +112,27 @@ class ReportingTests(unittest.TestCase):
         self.assertTrue(all(not row["evidence"]["original_available"] for row in result["observation_references"]))
         self.assertEqual(result["disclaimer"], REPORT_DISCLAIMER)
 
-    def test_stored_score_18_moderate_band_is_reported_as_canonical_low(self):
+    def test_stored_score_18_moderate_band_is_incomplete_not_repaired(self):
+        original = self.observations[0].detected_hazards[0].assessments[0]
+        original.risk_band = "Moderate"
         result = self.report()
         finding = next(row for row in result["findings"] if row["detected_hazard_id"] == 1)
-        self.assertEqual(finding["risk_score"], 18)
-        self.assertEqual(finding["risk_band"], "Low")
-        self.assertEqual(finding["assessment_status"], "completed")
+        self.assertIsNone(finding["risk_score"])
+        self.assertIsNone(finding["risk_band"])
+        self.assertEqual(finding["assessment_status"], "incomplete")
+        self.assertEqual((original.risk_score, original.risk_band), (18,"Moderate"))
         # Legacy distribution is retained for compatibility and remains clearly
         # separate from the validated distribution added for new consumers.
-        self.assertEqual(result["risk_distribution"]["Moderate"], 4)
-        self.assertEqual(result["validated_finding_risk_distribution"]["Low"], 4)
+        self.assertEqual(result["risk_distribution"]["Moderate"], 1)
+        self.assertEqual(result["validated_finding_risk_distribution"]["Low"], 3)
 
     def test_latest_assessment_version_and_invalid_scores_are_handled(self):
         hazard = self.observations[0].detected_hazards[0]
         hazard.assessments.append(RiskAssessment(
             assessment_id=901, detected_hazard_id=hazard.detected_hazard_id,
             assessment_version=2, status="completed", risk_score=20,
-            risk_band="Low", scoring_rule_version="milestone1-v1",
+            severity=5, likelihood=2, exposure=2,
+            risk_band="Moderate", scoring_rule_version="milestone1-v1",
         ))
         invalid = observation("invalid-score", "Zone X", NOW, hazard_id=90)
         invalid_hazard = invalid.detected_hazards[0]

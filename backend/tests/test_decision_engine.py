@@ -18,9 +18,11 @@ def finding(label="no_helmet", hazard_type="missing_safety_helmet", confidence=0
 
 
 def scored(hazard, score, band):
+    factors = next(((s,l,e) for s in range(1,6) for l in range(1,6) for e in range(1,5)
+                    if s*l*e == score), (1,1,1))
     return HazardAssessment(
         "obs", hazard.hazard_type, hazard.source_label,
-        1, 1, 1, score, band, hazard.detection_confidence, "test score",
+        *factors, score, band, hazard.detection_confidence, "test score",
     )
 
 
@@ -48,10 +50,10 @@ class DecisionEngineTests(unittest.TestCase):
     def test_all_existing_risk_bands_use_documented_notification_table(self):
         hazard = finding()
         for score, band, outcome, priority in (
-            (19, "Low", "warning", "routine"),
+            (10, "Low", "warning", "routine"),
             (20, "Moderate", "warning", "medium"),
             (40, "High", "alert", "high"),
-            (70, "Critical", "alert", "urgent"),
+            (75, "Critical", "alert", "urgent"),
         ):
             with self.subTest(band=band):
                 decision = decide((hazard,), (scored(hazard, score, band),))
@@ -61,7 +63,7 @@ class DecisionEngineTests(unittest.TestCase):
     def test_multiple_findings_are_preserved_and_highest_band_wins(self):
         low = finding("no_mask", "missing_protective_mask", 0.8)
         high = finding()
-        decision = decide((low, high), (scored(high, 40, "High"), scored(low, 19, "Low")))
+        decision = decide((low, high), (scored(high, 40, "High"), scored(low, 10, "Low")))
         self.assertEqual((decision.outcome, decision.priority), ("alert", "high"))
         self.assertEqual(len(decision.supporting_evidence), 2)
         self.assertEqual({e.source_label for e in decision.supporting_evidence}, {"no_mask", "no_helmet"})
@@ -70,14 +72,14 @@ class DecisionEngineTests(unittest.TestCase):
     def test_partial_multi_finding_is_pending_even_with_high_score(self):
         high = finding()
         other = finding("no_mask", "missing_protective_mask")
-        decision = decide((high, other), (scored(high, 70, "Critical"),))
+        decision = decide((high, other), (scored(high, 75, "Critical"),))
         self.assertEqual(decision.outcome, "pending")
         self.assertIsNone(decision.risk_band)
 
     def test_repeated_same_violation_keeps_both_evidence_items(self):
         first = finding(confidence=0.8)
         second = finding(confidence=0.9)
-        decision = decide((first, second), (scored(second, 40, "High"), scored(first, 19, "Low")))
+        decision = decide((first, second), (scored(second, 40, "High"), scored(first, 10, "Low")))
         self.assertEqual(decision.outcome, "alert")
         self.assertEqual(len(decision.supporting_evidence), 2)
         self.assertEqual(
@@ -93,7 +95,7 @@ class DecisionEngineTests(unittest.TestCase):
     def test_reason_priority_and_evidence_are_deterministic(self):
         first = finding("no_mask", "missing_protective_mask", 0.8)
         second = finding()
-        assessments = (scored(first, 19, "Low"), scored(second, 40, "High"))
+        assessments = (scored(first, 10, "Low"), scored(second, 40, "High"))
         self.assertEqual(decide((first, second), assessments), decide((second, first), tuple(reversed(assessments))))
 
     def test_standard_and_experimental_entry_points_share_decision(self):

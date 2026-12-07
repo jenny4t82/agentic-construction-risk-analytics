@@ -1,0 +1,13 @@
+%% Figure 5.2 — experimental LangGraph workflow only
+%% Grounded in backend/app/main.py (/experimental/safety/detect),
+%% backend/app/safety_agent.py, and backend/app/safety_graph.py.
+flowchart TD
+    UP[Image Upload] --> YOLO[YOLOv8 PPE Detection]
+    YOLO --> AGENT[Safety Agent Assessment]
+    AGENT --> ROUTE{LangGraph Conditional Routing}
+    ROUTE -->|alert/warning outcome or supported findings| REVIEW[Review Required<br/>alert or warning outcome]
+    ROUTE -->|valid completed assessment with no supported findings| NONE[No Findings<br/>completed no-alert outcome]
+    ROUTE -->|pending, invalid, or incomplete assessment| PENDING[Pending Assessment<br/>no completed risk result]
+    REVIEW --> RESULT[Analysis Preview / Results]
+    NONE --> RESULT
+    PENDING --> RESULT

@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { total, maximum, widths, percentage, roundedPercentage, donutArcs } from '../src/utils/ledger/chartMath.ts';
+test('exact total and max do not mutate counts', () => { const a = [23, 7, 0]; assert.equal(total(a),30); assert.equal(maximum(a),23); assert.deepEqual(a,[23,7,0]); });
+test('empty arrays have zero total and max',()=>{assert.equal(total([]),0);assert.equal(maximum([]),0);assert.deepEqual(donutArcs([]),[]);});
+test('widths respect selected max/total bases',()=>{assert.deepEqual(widths([2,6,0]),[25,75,0]);assert.deepEqual(widths([2,6,0],'max'),[100/3,100,0]);});
+test('all-zero widths and percentages stay zero',()=>{assert.deepEqual(widths([0,0]),[0,0]);assert.equal(percentage(0,0),0);});
+test('rounding displays percentages without modifying counts',()=>{const a=[1,2];assert.equal(roundedPercentage(1,total(a)),'33.3');assert.deepEqual(a,[1,2]);});
+test('donut arc geometry sums to a complete circle',()=>{const a=donutArcs([1,4,7]);assert.ok(Math.abs(a.reduce((n,x)=>n+x.angle,0)-360)<1e-10);assert.ok(Math.abs(a.at(-1).end-360)<1e-10);});
+test('single nonzero datum occupies complete circle',()=>{assert.deepEqual(donutArcs([0,12,0]).map(x=>x.angle),[0,360,0]);});
+test('invalid count inputs are rejected rather than fabricated',()=>{for(const v of [-1,NaN,Infinity,.5])assert.throws(()=>total([v]),RangeError);});
+test('unsafe total is rejected rather than rounded',()=>assert.throws(()=>total([Number.MAX_SAFE_INTEGER,1]),RangeError));

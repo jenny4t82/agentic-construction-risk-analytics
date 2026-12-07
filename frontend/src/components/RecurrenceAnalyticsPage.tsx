@@ -92,7 +92,7 @@ export function RecurrenceAnalyticsPage({ onNavigate: _onNavigate }: { onNavigat
   const categoryCount = new Set(data?.groups.map(group => group.hazard_type) ?? []).size;
   const selectedWindow = { start: data?.window_start ?? undefined, end: data?.window_end ?? undefined };
 
-  return <main className="space-y-6 sm:space-y-7">
+  return <section className="space-y-6 sm:space-y-7">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
         <p className="page-kicker text-teal-700">Historical observation review</p>
@@ -142,7 +142,7 @@ export function RecurrenceAnalyticsPage({ onNavigate: _onNavigate }: { onNavigat
       <p className="text-xs text-slate-500">{data.work_area_note} Reassessments and multiple detections in one observation do not increase recurrence. Work-area spelling and case remain distinct after trimming surrounding whitespace. Unknown-area placeholders are excluded. Recurrence does not identify workers or establish individual behavior.</p>
     </>}
     {selected && <ZoneObservationDrawer area={selected.work_area} hazardType={selected.hazard_type} areaMode="recurrence" window={selectedWindow} onClose={() => setSelected(null)} expectedObservationCount={selected.observation_count} />}
-  </main>;
+  </section>;
 }
 
 function Stat({ icon: Icon, label, value, detail }: { icon: typeof MapPinned; label: string; value: number; detail: string }) {

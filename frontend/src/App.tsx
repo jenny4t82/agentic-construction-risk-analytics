@@ -15,6 +15,8 @@ import { ReportsPage } from './components/ReportsPage';
 import { ZoneAnalyticsPage } from './components/ZoneAnalyticsPage';
 import { ProfilePage } from './components/ProfilePage';
 import { SettingsPage } from './components/SettingsPage';
+import { ComplianceDashboardPage } from './components/ComplianceDashboardPage';
+import { IncidentReviewPage } from './components/IncidentReviewPage';
 import { loadUserPreferences, useUserPreferences } from './hooks/useUserPreferences';
 import { isAppPage, type AppPage } from './types/navigation';
 import type { AlertDetailResponse, AssessmentsResponse, AuthUser, ImageAssessmentParams, ObservationDetailResponse } from './types';
@@ -166,12 +168,14 @@ function SafetyWorkspace({ view, onNavigate }: { view: 'analysis' | 'incidents';
 function AuthenticatedWorkspace({ user, section, navigate, onLogout }: { user: AuthUser; section: AppPage; navigate: (next: Route) => void; onLogout: () => void }) {
   const preferences = useUserPreferences(user.user_id);
   return <AppShell activeSection={section} onNavigate={navigate} user={user} isSidebarCollapsed={preferences.preferences.sidebarCollapsed} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onLogout={onLogout}>
-    {section === 'overview' && <OverviewPage onNavigate={navigate} />}
+    {section === 'overview' && <OverviewPage onNavigate={navigate} role={user.role} />}
     {(section === 'incidents' || section === 'analysis') && <SafetyWorkspace key={section} view={section} onNavigate={navigate} />}
     {section === 'alerts' && <AlertsPage onNavigate={navigate} />}
     {section === 'zones' && <ZoneAnalyticsPage />}
     {section === 'recurrence' && <RecurrenceAnalyticsPage onNavigate={navigate} />}
-    {section === 'reports' && <ReportsPage />}
+    {section === 'reports' && <ReportsPage user={user} />}
+    {section === 'compliance' && <ComplianceDashboardPage role={user.role} />}
+    {section === 'incident-review' && <IncidentReviewPage user={user} />}
     {section === 'profile' && <ProfilePage user={user} />}
     {section === 'settings' && <SettingsPage preferences={preferences.preferences} storageAvailable={preferences.storageAvailable} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onDefaultLandingPageChange={preferences.setDefaultLandingPage} onReset={preferences.reset} />}
   </AppShell>;
@@ -193,7 +197,7 @@ function AuthenticatedApp() {
     if (window.location.hash !== `#${target}`) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${target}`);
     if (route !== target) setRoute(target);
   }, [isLoading, user, route]);
-  if (isLoading) return <div className="min-h-screen bg-[#f4f7f7] flex items-center justify-center text-sm text-slate-500">Restoring your SafeSite session…</div>;
+  if (isLoading) return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Restoring your SafeSite session…</div>;
   if (!user) return route === 'signup' ? <SignupPage onNavigate={(next) => navigate(next)} /> : <LoginPage onNavigate={(next) => navigate(next)} />;
   const section = explicitPageFromLocation() ?? loadUserPreferences(user.user_id).preferences.defaultLandingPage;
   return <AuthenticatedWorkspace key={user.user_id} user={user} section={section} navigate={navigate} onLogout={() => { logout(); navigate('login'); }} />;

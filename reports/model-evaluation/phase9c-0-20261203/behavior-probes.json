@@ -1,0 +1,1066 @@
+{
+  "scope": "synthetic in-process probes only; no records saved",
+  "cases": [
+    {
+      "scenario": "No supported findings",
+      "notification": "no_alert",
+      "priority": "none",
+      "decision_band": null,
+      "reason": "No supported explicit PPE violation was detected; this does not confirm site safety.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [],
+      "saved_statuses": [],
+      "observation_summary": {
+        "overall_risk_score": null,
+        "overall_risk_band": null,
+        "overall_risk_provisional": false,
+        "overall_risk_status": "no_supported_findings",
+        "completed_assessment_count": 0,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 0
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Detection incomplete",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Detection or assessment data is incomplete.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Completed Low",
+      "notification": "warning",
+      "priority": "routine",
+      "decision_band": "Low",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is Low; provisional milestone2-decision-v1-provisional policy selects warning with routine notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 10,
+          "risk_band": "Low"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 2,
+          "exposure": 1,
+          "risk_score": 10,
+          "risk_band": "Low",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 10,
+        "overall_risk_band": "Low",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Completed Moderate",
+      "notification": "warning",
+      "priority": "medium",
+      "decision_band": "Moderate",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is Moderate; provisional milestone2-decision-v1-provisional policy selects warning with medium notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 20,
+          "risk_band": "Moderate"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 2,
+          "exposure": 2,
+          "risk_score": 20,
+          "risk_band": "Moderate",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 20,
+        "overall_risk_band": "Moderate",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Completed High",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 1,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Completed Critical",
+      "notification": "alert",
+      "priority": "urgent",
+      "decision_band": "Critical",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is Critical; provisional milestone2-decision-v1-provisional policy selects alert with urgent notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 100,
+          "risk_band": "Critical"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 4,
+          "risk_score": 100,
+          "risk_band": "Critical",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 100,
+        "overall_risk_band": "Critical",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 1,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "High plus pending",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Supported PPE violation evidence exists, but a complete, consistent risk assessment is unavailable.",
+      "evidence": [
+        {
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "detection_confidence": 0.9,
+          "risk_score": null,
+          "risk_band": null
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "pending"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": true,
+        "overall_risk_status": "provisional",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 1,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Critical plus pending",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Supported PPE violation evidence exists, but a complete, consistent risk assessment is unavailable.",
+      "evidence": [
+        {
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "detection_confidence": 0.9,
+          "risk_score": null,
+          "risk_band": null
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 100,
+          "risk_band": "Critical"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 4,
+          "risk_score": 100,
+          "risk_band": "Critical",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "pending"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 100,
+        "overall_risk_band": "Critical",
+        "overall_risk_provisional": true,
+        "overall_risk_status": "provisional",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 1,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Low plus pending",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Supported PPE violation evidence exists, but a complete, consistent risk assessment is unavailable.",
+      "evidence": [
+        {
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "detection_confidence": 0.9,
+          "risk_score": null,
+          "risk_band": null
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 10,
+          "risk_band": "Low"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 2,
+          "exposure": 1,
+          "risk_score": 10,
+          "risk_band": "Low",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "pending"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 10,
+        "overall_risk_band": "Low",
+        "overall_risk_provisional": true,
+        "overall_risk_status": "provisional",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 1,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "All pending",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Supported PPE violation evidence exists, but a complete, consistent risk assessment is unavailable.",
+      "evidence": [
+        {
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "detection_confidence": 0.9,
+          "risk_score": null,
+          "risk_band": null
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": null,
+          "risk_band": null
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [],
+      "saved_statuses": [
+        "pending",
+        "pending"
+      ],
+      "observation_summary": {
+        "overall_risk_score": null,
+        "overall_risk_band": null,
+        "overall_risk_provisional": false,
+        "overall_risk_status": "pending",
+        "completed_assessment_count": 0,
+        "pending_assessment_count": 2,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 0,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Mixed completed High and Low",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "2 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "detection_confidence": 0.9,
+          "risk_score": 4,
+          "risk_band": "Low"
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        },
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_protective_mask",
+          "source_label": "no_mask",
+          "severity": 2,
+          "likelihood": 2,
+          "exposure": 1,
+          "risk_score": 4,
+          "risk_band": "Low",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 2,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 1,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Two completed High findings",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "2 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        },
+        {
+          "hazard_type": "missing_safety_vest",
+          "source_label": "no_vest",
+          "detection_confidence": 0.9,
+          "risk_score": 40,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        },
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_vest",
+          "source_label": "no_vest",
+          "severity": 4,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 40,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 2,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 2,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Duplicate valid High findings",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "2 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        },
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.9,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        },
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed",
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 2,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 2
+      },
+      "would_be_created_alerts": 2,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Low-confidence admitted-style finding",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": 0.3,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.3,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 1,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Absent confidence with completed assessment",
+      "notification": "alert",
+      "priority": "high",
+      "decision_band": "High",
+      "reason": "1 supported PPE violation finding(s); highest assessed risk band is High; provisional milestone2-decision-v1-provisional policy selects alert with high notification priority.",
+      "evidence": [
+        {
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "detection_confidence": null,
+          "risk_score": 50,
+          "risk_band": "High"
+        }
+      ],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": null,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [
+        "completed"
+      ],
+      "observation_summary": {
+        "overall_risk_score": 50,
+        "overall_risk_band": "High",
+        "overall_risk_provisional": false,
+        "overall_risk_status": "assessed",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      },
+      "would_be_created_alerts": 1,
+      "write_rejection": null,
+      "database_written": false
+    },
+    {
+      "scenario": "Contradictory product",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: invalid_assessment_values: risk score does not equal severity * likelihood * exposure.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 51,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "invalid_assessment_values: risk score does not equal severity * likelihood * exposure",
+      "database_written": false
+    },
+    {
+      "scenario": "Contradictory stored band",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: invalid_assessment_values: stored risk band does not match risk score.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "Low",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "invalid_assessment_values: stored risk band does not match risk score",
+      "database_written": false
+    },
+    {
+      "scenario": "Missing factor in supplied completed input",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: invalid_assessment_values: severity must be an integer from 1 to 5.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": null,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "invalid_assessment_values: severity must be an integer from 1 to 5",
+      "database_written": false
+    },
+    {
+      "scenario": "Orphan assessment without findings",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: orphan_or_unmatched_assessment.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "synthetic-9c0",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "orphan_or_unmatched_assessment",
+      "database_written": false
+    },
+    {
+      "scenario": "Cross-observation assessment",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: observation_mismatch.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [
+        {
+          "observation_id": "other",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "severity": 5,
+          "likelihood": 5,
+          "exposure": 2,
+          "risk_score": 50,
+          "risk_band": "High",
+          "detection_confidence": 0.9,
+          "explanation": "synthetic arithmetic only",
+          "detected_hazard_id": null
+        }
+      ],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "observation_mismatch",
+      "database_written": false
+    },
+    {
+      "scenario": "Unsupported explicit domain finding",
+      "notification": "pending",
+      "priority": "pending",
+      "decision_band": null,
+      "reason": "Invalid risk input: unsupported_finding_relationship.",
+      "evidence": [],
+      "policy_version": "milestone2-decision-v1-provisional",
+      "scored_inputs": [],
+      "saved_statuses": [],
+      "observation_summary": null,
+      "would_be_created_alerts": null,
+      "write_rejection": "unsupported_finding_relationship",
+      "database_written": false
+    }
+  ],
+  "historical_read_probes": {
+    "newer_pending_hides_old_completed": {
+      "latest": {
+        "status": "pending",
+        "completed_status": false,
+        "risk_score": null,
+        "risk_band": null
+      },
+      "summary": {
+        "overall_risk_score": null,
+        "overall_risk_band": null,
+        "overall_risk_provisional": false,
+        "overall_risk_status": "pending",
+        "completed_assessment_count": 0,
+        "pending_assessment_count": 1,
+        "incomplete_assessment_count": 0,
+        "total_assessed_findings": 1
+      }
+    },
+    "newer_bad_product_does_not_fall_back": {
+      "latest": {
+        "status": "incomplete",
+        "completed_status": true,
+        "risk_score": null,
+        "risk_band": null
+      },
+      "summary": {
+        "overall_risk_score": null,
+        "overall_risk_band": null,
+        "overall_risk_provisional": false,
+        "overall_risk_status": "incomplete",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 1,
+        "total_assessed_findings": 1
+      }
+    },
+    "critical_plus_missing_latest_assessment": {
+      "latest": [
+        {
+          "status": "completed",
+          "completed_status": true,
+          "risk_score": 100,
+          "risk_band": "Critical"
+        },
+        {
+          "status": "missing",
+          "completed_status": false,
+          "risk_score": null,
+          "risk_band": null
+        }
+      ],
+      "summary": {
+        "overall_risk_score": 100,
+        "overall_risk_band": "Critical",
+        "overall_risk_provisional": true,
+        "overall_risk_status": "provisional",
+        "completed_assessment_count": 1,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 1,
+        "total_assessed_findings": 2
+      },
+      "attempted_new_decision": {
+        "outcome": "pending",
+        "reason": "Supported PPE violation evidence exists, but a complete, consistent risk assessment is unavailable.",
+        "risk_band": null,
+        "priority": "pending",
+        "supporting_evidence": [
+          {
+            "hazard_type": "missing_protective_mask",
+            "source_label": "no_mask",
+            "detection_confidence": 0.9,
+            "risk_score": null,
+            "risk_band": null
+          },
+          {
+            "hazard_type": "missing_safety_helmet",
+            "source_label": "no_helmet",
+            "detection_confidence": 0.9,
+            "risk_score": 100,
+            "risk_band": "Critical"
+          }
+        ],
+        "policy_version": "milestone2-decision-v1-provisional"
+      },
+      "saved_old_decision": "Not read or overwritten; these are synthetic read shapes"
+    },
+    "critical_plus_invalid_latest_assessment": {
+      "latest": [
+        {
+          "status": "completed",
+          "completed_status": true,
+          "risk_score": 100,
+          "risk_band": "Critical"
+        },
+        {
+          "status": "incomplete",
+          "completed_status": true,
+          "risk_score": null,
+          "risk_band": null
+        }
+      ],
+      "summary": {
+        "overall_risk_score": 100,
+        "overall_risk_band": "Critical",
+        "overall_risk_provisional": true,
+        "overall_risk_status": "provisional",
+        "completed_assessment_count": 2,
+        "pending_assessment_count": 0,
+        "incomplete_assessment_count": 1,
+        "total_assessed_findings": 2
+      },
+      "attempted_new_decision": {
+        "outcome": "pending",
+        "reason": "Invalid risk input: invalid_assessment_values: risk score does not equal severity * likelihood * exposure.",
+        "risk_band": null,
+        "priority": "pending",
+        "supporting_evidence": [],
+        "policy_version": "milestone2-decision-v1-provisional"
+      },
+      "saved_old_decision": "Not read or overwritten; these are synthetic read shapes"
+    }
+  },
+  "overview_count_population_probe": {
+    "ordinary_supported_scope": {
+      "individual_alert_count": 2,
+      "unresolved_alert_count": 2,
+      "all_unresolved_alert_count": 2,
+      "alert_status_counts": {
+        "open": 2,
+        "acknowledged": 0,
+        "resolved": 0,
+        "dismissed": 0
+      },
+      "safety_case_count": 1
+    },
+    "hypothetical_unmapped_legacy_sibling": {
+      "individual_alert_count": 2,
+      "unresolved_alert_count": 1,
+      "all_unresolved_alert_count": 2,
+      "alert_status_counts": {
+        "open": 2,
+        "acknowledged": 0,
+        "resolved": 0,
+        "dismissed": 0
+      },
+      "safety_case_count": 1
+    }
+  },
+  "isolation": {
+    "sqlite_memory_connections": 0,
+    "rejected_database_connections": 0,
+    "blocked_network_connections": 0,
+    "internal_socketpairs": 0
+  },
+  "postgres_connections": 0,
+  "containers_accessed": false
+}

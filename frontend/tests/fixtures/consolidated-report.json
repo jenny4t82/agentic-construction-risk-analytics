@@ -1,0 +1,588 @@
+{
+  "label": "SYNTHETIC CONTRACT FIXTURES; validated by actual R002 Pydantic models; no DB or server",
+  "observation": {
+    "schema_version": "consolidated-report-v1",
+    "renderer_version": "consolidated-pdf-v1",
+    "generation_id": "99999999-9999-4999-8999-999999999999",
+    "generated_at": "2026-12-03T10:00:00Z",
+    "generated_by_user_id": "synthetic-safety_officer",
+    "generated_by_role": "safety_officer",
+    "selection": {
+      "kind": "observation",
+      "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+      "compliance_evaluation_id": null
+    },
+    "identity": {
+      "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+      "incident_id": null,
+      "observed_at": "2026-12-03T10:00:00Z",
+      "occurred_at": null,
+      "work_area": "Synthetic North Platform"
+    },
+    "narrative": [
+      "SYNTHETIC FIXTURE: saved-record projection; no database connected.",
+      "Detection absence does not establish safety."
+    ],
+    "safety": {
+      "availability": "available",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "findings": [
+        {
+          "finding_id": 101,
+          "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "supported": true,
+          "confidence": 0.81,
+          "detector_name": "synthetic",
+          "detector_version": "r004-fixture",
+          "detected_at": null,
+          "evidence_reference": "synthetic-image-reference",
+          "evidence_available": null,
+          "detection_evidence": [
+            {
+              "class_name": "NO-Hardhat",
+              "class_id": null,
+              "confidence": 0.81,
+              "x_min": 1.0,
+              "y_min": 2.0,
+              "x_max": 30.0,
+              "y_max": 40.0
+            }
+          ]
+        }
+      ],
+      "saved_notification": "alert",
+      "notification_policy_version": "synthetic-existing-policy",
+      "alerts": [],
+      "safety_case_id": null,
+      "safety_case_status": null
+    },
+    "site_risk": {
+      "availability": "available",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "assessments": [
+        {
+          "assessment_id": 501,
+          "finding_id": 101,
+          "assessment_version": 1,
+          "saved_status": "completed",
+          "severity": 5,
+          "likelihood": 4,
+          "exposure": 3,
+          "saved_score": 60,
+          "stored_band": "High",
+          "scoring_rule_version": "milestone1-v1",
+          "assessed_at": "2026-12-03T10:00:00Z",
+          "is_latest": true,
+          "explanation": "Saved synthetic heuristic assessment.",
+          "missing_inputs": null
+        }
+      ],
+      "latest_findings": [
+        {
+          "finding_id": 101,
+          "status": "completed",
+          "validated_score": 60,
+          "validated_band": "High"
+        },
+        {
+          "finding_id": 102,
+          "status": "pending",
+          "validated_score": null,
+          "validated_band": null
+        }
+      ],
+      "overall_status": "provisional",
+      "overall_score": 60,
+      "overall_band": "High",
+      "provisional": true
+    },
+    "compliance": {
+      "availability": "available",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "evaluation_id": "11111111-1111-4111-8111-111111111111",
+      "policy_version": "safesite-ppe-check-v1",
+      "evaluated_at": "2026-12-03T10:00:00Z",
+      "evaluator_user_id": "synthetic-safety_officer",
+      "evaluation_status": "needs_review",
+      "checks": [
+        {
+          "result_id": 1,
+          "rule_id": "C001",
+          "policy_version": "safesite-ppe-check-v1",
+          "original_result": null,
+          "original_automated_outcome": "UNCERTAIN",
+          "effective_outcome": "COMPLIANT",
+          "interpretation_supported": true,
+          "applicability": "verified_applicable",
+          "original_automated_explanation": "Original AI uncertainty retained.",
+          "evidence_references": [
+            "synthetic-inspection-document"
+          ],
+          "finding_ids": [],
+          "reviews": [
+            {
+              "review_id": 1,
+              "reviewer_user_id": "synthetic-safety_officer",
+              "decision": "more_evidence",
+              "note": "Synthetic positive inspection",
+              "original_note": "SAFE_SITE_INSPECTION_V1: synthetic preserved note",
+              "evidence_reference": "synthetic-inspection-document",
+              "created_at": "2026-12-03T10:00:00Z",
+              "evaluation_result_id": null,
+              "review_kind": "positive_inspection",
+              "inspection_result": "confirmed_present",
+              "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+              "work_area": "Synthetic North Platform",
+              "rule_id": "C001",
+              "policy_version": "safesite-ppe-check-v1"
+            }
+          ],
+          "unresolved": false
+        },
+        {
+          "result_id": 2,
+          "rule_id": "C003",
+          "policy_version": "safesite-ppe-check-v1",
+          "original_result": null,
+          "original_automated_outcome": "NON_COMPLIANT",
+          "effective_outcome": "UNCERTAIN",
+          "interpretation_supported": true,
+          "applicability": "unknown",
+          "original_automated_explanation": null,
+          "evidence_references": [],
+          "finding_ids": [],
+          "reviews": [],
+          "unresolved": true
+        },
+        {
+          "result_id": 3,
+          "rule_id": "C002",
+          "policy_version": "legacy-v1",
+          "original_result": "Needs Review",
+          "original_automated_outcome": null,
+          "effective_outcome": null,
+          "interpretation_supported": false,
+          "applicability": null,
+          "original_automated_explanation": null,
+          "evidence_references": [],
+          "finding_ids": [],
+          "reviews": [],
+          "unresolved": null
+        }
+      ]
+    },
+    "insurance": {
+      "availability": "not_included",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "assessment_id": null,
+      "assessment_version": null,
+      "draft_revision": null,
+      "assessment_created_at": null,
+      "assessment_creator": null,
+      "report_schema_version": null,
+      "severity": null,
+      "severity_evidence_status": null,
+      "severity_rule_version": null,
+      "severity_explanation": null,
+      "injury_statements": [],
+      "financials": null,
+      "reviews": [],
+      "review_history_as_of": null
+    },
+    "evidence": {
+      "availability": "unavailable",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [
+        "Synthetic fixture: retained image unavailable."
+      ],
+      "items": [
+        {
+          "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+          "variant": "original",
+          "availability": "unavailable",
+          "sha256": null,
+          "byte_count": null,
+          "temporal_context": "current_retained_bytes"
+        }
+      ]
+    },
+    "provenance": {
+      "source_read_consistency": "fixture_transaction",
+      "compliance_interpretation_version": null,
+      "compliance_captured_at": null,
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "source_record_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "source_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "limitations": [
+      "Internal draft summary; not a safety or regulatory certification.",
+      "PPE findings do not establish injury, causation, coverage, liability or a claim settlement.",
+      "Risk scores are project heuristics, not probabilities of injury.",
+      "On-demand document; no consolidated report entity is saved on the server."
+    ]
+  },
+  "incident": {
+    "schema_version": "consolidated-report-v1",
+    "renderer_version": "consolidated-pdf-v1",
+    "generation_id": "99999999-9999-4999-8999-999999999999",
+    "generated_at": "2026-12-03T10:00:00Z",
+    "generated_by_user_id": "synthetic-safety_officer",
+    "generated_by_role": "safety_officer",
+    "selection": {
+      "kind": "incident",
+      "incident_id": "SYNTHETIC-INCIDENT-001",
+      "insurance_assessment_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    },
+    "identity": {
+      "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+      "incident_id": "SYNTHETIC-INCIDENT-001",
+      "observed_at": "2026-12-03T10:00:00Z",
+      "occurred_at": "2026-12-03T10:30:00Z",
+      "work_area": "Synthetic North Platform"
+    },
+    "narrative": [
+      "SYNTHETIC FIXTURE: saved-record projection; no database connected.",
+      "Detection absence does not establish safety."
+    ],
+    "safety": {
+      "availability": "available",
+      "temporal_context": "captured_at_insurance_assessment",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "findings": [
+        {
+          "finding_id": 101,
+          "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+          "hazard_type": "missing_safety_helmet",
+          "source_label": "no_helmet",
+          "supported": true,
+          "confidence": 0.81,
+          "detector_name": "synthetic",
+          "detector_version": "r004-fixture",
+          "detected_at": null,
+          "evidence_reference": "synthetic-image-reference",
+          "evidence_available": null,
+          "detection_evidence": [
+            {
+              "class_name": "NO-Hardhat",
+              "class_id": null,
+              "confidence": 0.81,
+              "x_min": 1.0,
+              "y_min": 2.0,
+              "x_max": 30.0,
+              "y_max": 40.0
+            }
+          ]
+        }
+      ],
+      "saved_notification": "alert",
+      "notification_policy_version": "synthetic-existing-policy",
+      "alerts": [],
+      "safety_case_id": null,
+      "safety_case_status": null
+    },
+    "site_risk": {
+      "availability": "available",
+      "temporal_context": "captured_at_insurance_assessment",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "assessments": [
+        {
+          "assessment_id": 501,
+          "finding_id": 101,
+          "assessment_version": 1,
+          "saved_status": "completed",
+          "severity": 5,
+          "likelihood": 4,
+          "exposure": 3,
+          "saved_score": 60,
+          "stored_band": "High",
+          "scoring_rule_version": "milestone1-v1",
+          "assessed_at": "2026-12-03T10:00:00Z",
+          "is_latest": true,
+          "explanation": "Saved synthetic heuristic assessment.",
+          "missing_inputs": null
+        }
+      ],
+      "latest_findings": [
+        {
+          "finding_id": 101,
+          "status": "completed",
+          "validated_score": 60,
+          "validated_band": "High"
+        },
+        {
+          "finding_id": 102,
+          "status": "pending",
+          "validated_score": null,
+          "validated_band": null
+        }
+      ],
+      "overall_status": "provisional",
+      "overall_score": 60,
+      "overall_band": "High",
+      "provisional": true
+    },
+    "compliance": {
+      "availability": "available",
+      "temporal_context": "captured_at_insurance_assessment",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "evaluation_id": "11111111-1111-4111-8111-111111111111",
+      "policy_version": "safesite-ppe-check-v1",
+      "evaluated_at": "2026-12-03T10:00:00Z",
+      "evaluator_user_id": "synthetic-safety_officer",
+      "evaluation_status": "needs_review",
+      "checks": [
+        {
+          "result_id": 1,
+          "rule_id": "C001",
+          "policy_version": "safesite-ppe-check-v1",
+          "original_result": null,
+          "original_automated_outcome": "UNCERTAIN",
+          "effective_outcome": "COMPLIANT",
+          "interpretation_supported": true,
+          "applicability": "verified_applicable",
+          "original_automated_explanation": "Original AI uncertainty retained.",
+          "evidence_references": [
+            "synthetic-inspection-document"
+          ],
+          "finding_ids": [],
+          "reviews": [
+            {
+              "review_id": 1,
+              "reviewer_user_id": "synthetic-safety_officer",
+              "decision": "more_evidence",
+              "note": "Synthetic positive inspection",
+              "original_note": "SAFE_SITE_INSPECTION_V1: synthetic preserved note",
+              "evidence_reference": "synthetic-inspection-document",
+              "created_at": "2026-12-03T10:00:00Z",
+              "evaluation_result_id": null,
+              "review_kind": "positive_inspection",
+              "inspection_result": "confirmed_present",
+              "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+              "work_area": "Synthetic North Platform",
+              "rule_id": "C001",
+              "policy_version": "safesite-ppe-check-v1"
+            }
+          ],
+          "unresolved": false
+        },
+        {
+          "result_id": 2,
+          "rule_id": "C003",
+          "policy_version": "safesite-ppe-check-v1",
+          "original_result": null,
+          "original_automated_outcome": "NON_COMPLIANT",
+          "effective_outcome": "UNCERTAIN",
+          "interpretation_supported": true,
+          "applicability": "unknown",
+          "original_automated_explanation": null,
+          "evidence_references": [],
+          "finding_ids": [],
+          "reviews": [],
+          "unresolved": true
+        },
+        {
+          "result_id": 3,
+          "rule_id": "C002",
+          "policy_version": "legacy-v1",
+          "original_result": "Needs Review",
+          "original_automated_outcome": null,
+          "effective_outcome": null,
+          "interpretation_supported": false,
+          "applicability": null,
+          "original_automated_explanation": null,
+          "evidence_references": [],
+          "finding_ids": [],
+          "reviews": [],
+          "unresolved": null
+        }
+      ]
+    },
+    "insurance": {
+      "availability": "available",
+      "temporal_context": "captured_at_insurance_assessment",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [],
+      "assessment_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "assessment_version": 1,
+      "draft_revision": 1,
+      "assessment_created_at": "2026-12-03T10:00:00Z",
+      "assessment_creator": "synthetic-safety_officer",
+      "report_schema_version": "insurance-incident-report-v1",
+      "severity": "Low",
+      "severity_evidence_status": "reported_unverified",
+      "severity_rule_version": "insurance-severity-v1",
+      "severity_explanation": "Synthetic reported injury, not a medical finding.",
+      "injury_statements": [
+        {
+          "source_reference": "Synthetic intake",
+          "reported_severity": "minor",
+          "verified": false
+        }
+      ],
+      "financials": {
+        "currency": "INR",
+        "basis": "hypothetical",
+        "source_reference": "Synthetic expense note",
+        "components": [
+          {
+            "name": "medical",
+            "amount": "0.00"
+          },
+          {
+            "name": "property_damage",
+            "amount": "12345678901234567890.1200"
+          },
+          {
+            "name": "other",
+            "amount": null
+          }
+        ],
+        "known_subtotal": "12345678901234567890.1200",
+        "total_exposure": null,
+        "completeness": "partial",
+        "missing_components": [
+          "other"
+        ],
+        "rule_version": "insurance-exposure-v1",
+        "explanation": "Incomplete input, not a payout."
+      },
+      "reviews": [
+        {
+          "review_id": 2,
+          "reviewer_user_id": "synthetic-safety_officer",
+          "decision": "more_information_required",
+          "note": "Later read-time request for expense evidence.",
+          "original_note": "SAFE_SITE_INSPECTION_V1: synthetic preserved note",
+          "evidence_reference": "synthetic-inspection-document",
+          "created_at": "2026-12-03T11:00:00Z",
+          "evaluation_result_id": null,
+          "review_kind": null,
+          "inspection_result": null,
+          "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+          "work_area": "Synthetic North Platform",
+          "rule_id": "C001",
+          "policy_version": "safesite-ppe-check-v1"
+        }
+      ],
+      "review_history_as_of": "2026-12-03T12:00:00Z"
+    },
+    "evidence": {
+      "availability": "unavailable",
+      "temporal_context": "current_read",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "limitations": [
+        "Synthetic fixture: retained image unavailable."
+      ],
+      "items": [
+        {
+          "observation_id": "SYNTHETIC-OBS-OUTSIDE-FIRST-100",
+          "variant": "original",
+          "availability": "unavailable",
+          "sha256": null,
+          "byte_count": null,
+          "temporal_context": "current_retained_bytes"
+        }
+      ]
+    },
+    "provenance": {
+      "source_read_consistency": "fixture_transaction",
+      "compliance_interpretation_version": "canonical-saved-compliance-v1",
+      "compliance_captured_at": "2026-12-03T10:00:00Z",
+      "sources": [
+        {
+          "kind": "synthetic_fixture",
+          "identifier": "R004-no-database",
+          "version": "v1"
+        }
+      ],
+      "source_record_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "source_fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "limitations": [
+      "Internal draft summary; not a safety or regulatory certification.",
+      "PPE findings do not establish injury, causation, coverage, liability or a claim settlement.",
+      "Risk scores are project heuristics, not probabilities of injury.",
+      "On-demand document; no consolidated report entity is saved on the server."
+    ]
+  }
+}

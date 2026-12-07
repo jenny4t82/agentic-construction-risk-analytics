@@ -1,0 +1,42 @@
+/* Shell chrome only: deliberately no .ledger ancestor around legacy main content. */
+.ledger-shell { min-height:100vh; display:flex; background:var(--ss-page); color:var(--ss-ink); }
+.ledger-shell.is-overview { background:var(--ss-page); }
+.ledger-shell-body { min-width:0; flex:1; display:flex; flex-direction:column; }
+.ledger.ledger-sidebar { background:var(--ledger-side); color:var(--ledger-ivory); width:248px; flex-shrink:0; display:flex; flex-direction:column; height:100vh; position:sticky; top:0; }
+.ledger-sidebar button { background:transparent; color:var(--ledger-inset); border-color:transparent; }
+.ledger-brand { display:flex; padding:20px 14px; align-items:center; border-bottom:1px solid #ffffff20; }
+.ledger .ledger-brand-link { display:flex; gap:12px; align-items:center; padding:0; text-align:left; }
+.ledger-brand-mark { display:grid; place-items:center; width:40px; height:40px; border-radius:10px; background:var(--ledger-accent); color:white; flex-shrink:0; }
+.ledger-brand strong { font-size:20px; letter-spacing:-.03em; }
+.ledger-brand small { display:block; font-size:12.5px; color:var(--ledger-side-muted); }
+.ledger-sidebar-scroll { padding:12px; overflow-y:auto; flex:1; }
+.ledger .ledger-nav-group { font-size:12.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--ledger-side-muted); padding:18px 10px 8px; }
+.ledger .ledger-nav-item { display:flex; gap:12px; align-items:center; width:100%; min-height:44px; padding:10px; margin:2px 0; text-align:left; font-size:14px; }
+.ledger-nav-item svg { flex-shrink:0; }
+.ledger-nav-item small { display:block; color:var(--ledger-side-muted); font-size:12.5px; }
+.ledger .ledger-nav-item:hover { background:#ffffff0b; }
+.ledger .ledger-nav-item[aria-current=page] { background:var(--ledger-selected); color:var(--ledger-deep); border-color:var(--ledger-selected); }
+.ledger-sidebar-footer { padding:20px; border-top:1px solid #ffffff20; font-size:13px; }
+.ledger-sidebar-footer small { color:var(--ledger-side-muted); font-size:12.5px; }
+.ledger-sidebar :focus-visible { outline-color:var(--ledger-selected); }
+.ledger .ledger-nav-item[aria-current=page] { box-shadow:inset 3px 0 0 var(--ledger-accent); font-weight:700; }
+.ledger .ledger-nav-item[aria-current=page]:hover { background:var(--ledger-selected); color:var(--ledger-deep); }
+.ledger-sidebar button:hover:not(:disabled) { background:var(--ledger-deep); }
+.ledger.ledger-topbar { min-height:80px; padding:12px 28px; background:var(--ledger-ivory); border-bottom:1px solid var(--ledger-line); display:flex; justify-content:space-between; gap:12px; align-items:center; }
+.ledger-topbar > div { display:flex; align-items:center; gap:12px; min-width:0; }
+.ledger-topbar h1 { font-size:18px; font-weight:700; }
+.ledger-topbar button { display:grid; place-items:center; min-width:44px; min-height:44px; }
+.ledger-account { display:flex; flex-direction:column; text-align:right; font-size:13px; max-width:32vw; }
+.ledger-account strong { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.ledger-account span { color:var(--ledger-muted); }
+.ledger .ledger-mobile-only { display:none; }
+.ledger-shell-backdrop { display:none; }
+@media(min-width:1024px) { .is-collapsed .ledger-sidebar { width:80px; } .is-collapsed .ledger-sidebar .ledger-nav-text { display:none; } .is-collapsed .ledger-brand { justify-content:center; padding-inline:10px; } .is-collapsed .ledger-nav-item { justify-content:center; } }
+@media(max-width:1023px) {
+ .ledger.ledger-sidebar { position:fixed; z-index:40; width:min(280px,100%); left:0; transform:translateX(-100%); transition:transform .2s; }
+ .ledger-sidebar.is-open { transform:translateX(0); }
+ .ledger-shell-backdrop { display:block; position:fixed; inset:0; z-index:30; background:#14181b77; border:0; }
+ .ledger .ledger-mobile-only { display:grid; min-width:44px; min-height:44px; place-items:center; } .ledger .ledger-desktop-only { display:none; }
+ .ledger-brand { justify-content:space-between; } .ledger.ledger-topbar { padding:12px 16px; }
+}
+@media(max-width:560px) { .ledger-account { display:none; } .ledger-topbar h1 { font-size:16px; } .ledger-topbar .ledger-kicker { font-size:12.5px; } }

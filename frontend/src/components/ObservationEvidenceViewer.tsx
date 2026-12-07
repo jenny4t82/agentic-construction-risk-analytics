@@ -3,20 +3,31 @@ import { createPortal } from 'react-dom';
 import { useModalFocus } from '../utils/useModalFocus';
 import { CameraOff, Maximize2, X } from 'lucide-react';
 import { fetchObservationImage } from '../api/client';
+import { captureAvailability, evidenceStatusLabel, loadEvidenceSession } from '../utils/evidenceSession';
+import type { EvidenceFailure, EvidenceVariant } from '../utils/evidenceSession';
 
 interface Props {
   observationId: string;
+  capturedAvailability?: { original?: boolean; annotated?: boolean };
 }
 
-export function ObservationEvidenceViewer({ observationId }: Props) {
+export function ObservationEvidenceViewer({ observationId, capturedAvailability }: Props) {
+  if (!observationId) return <p className="text-sm text-slate-600">No linked evidence: this record has no linked observation.</p>;
+  return <ObservationEvidenceSession key={observationId} observationId={observationId} capturedAvailability={capturedAvailability} />;
+}
+
+function ObservationEvidenceSession({ observationId, capturedAvailability }: Props) {
   const [images, setImages] = useState<{ original?: string; annotated?: string }>({});
-  const [loading, setLoading] = useState(true);
+  const [states, setStates] = useState<Record<EvidenceVariant, EvidenceFailure['state'] | 'loading' | 'decoding' | 'available'>>({ original: 'loading', annotated: 'loading' });
+  const liveImages = useRef<Partial<Record<EvidenceVariant, string>>>({});
   const [modalImage, setModalImage] = useState<{ url: string; title: string } | null>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const closeModal = useCallback(() => setModalImage(null), []);
   useModalFocus(!!modalImage, modalRef, closeModal);
   const markUnavailable = (variant: 'original' | 'annotated') => {
     const failedUrl = images[variant];
+    if (!failedUrl || liveImages.current[variant] !== failedUrl) return;
+    setStates(current => ({ ...current, [variant]: 'unavailable' }));
     setImages((current) => {
       const remaining = { ...current };
       delete remaining[variant];
@@ -26,32 +37,29 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
   };
 
   useEffect(() => {
-    let active = true;
-    const urls: string[] = [];
-
-    const loadVariant = async (variant: 'original' | 'annotated') => {
-      try {
-        const url = await fetchObservationImage(observationId, variant);
-        urls.push(url);
-        if (active) {
-          setImages((prev) => ({ ...prev, [variant]: url }));
-        } else {
-          URL.revokeObjectURL(url);
-        }
-      } catch {
-        // Variant may be unavailable for older observations or text-only entries
-      }
-    };
-
-    void Promise.allSettled([loadVariant('original'), loadVariant('annotated')]).then(() => {
-      if (active) setLoading(false);
-    });
-
-    return () => {
-      active = false;
-      urls.forEach((url) => URL.revokeObjectURL(url));
-    };
+    const dispose = loadEvidenceSession(observationId, fetchObservationImage,
+      (variant, url) => {
+        liveImages.current[variant] = url;
+        setImages(prev => ({ ...prev, [variant]: url }));
+        setStates(current => ({ ...current, [variant]: 'decoding' }));
+      },
+      () => {}, url => URL.revokeObjectURL(url),
+      (variant, failure) => setStates(current => ({ ...current, [variant]: failure.state })));
+    return () => { liveImages.current = {}; dispose(); };
   }, [observationId]);
+
+  const markRendered = (variant: EvidenceVariant, image: HTMLImageElement) => {
+    if (liveImages.current[variant] !== image.src) return;
+    if (!image.naturalWidth || !image.naturalHeight) { markUnavailable(variant); return; }
+    setStates(current => ({ ...current, [variant]: 'available' }));
+  };
+
+  const status = (variant: EvidenceVariant) => <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600" role="status">
+    <strong>{variant === 'original' ? 'Original image' : 'Annotated image'}</strong>
+    <p>At capture: {captureAvailability(capturedAvailability?.[variant])}</p>
+    <p>Current retrieval: {evidenceStatusLabel(states[variant])}</p>
+    {states[variant] === 'unavailable' && <CameraOff size={18} aria-hidden="true" />}
+  </div>;
 
   return (
     <div>
@@ -60,29 +68,16 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
         <span className="text-slate-400 font-normal lowercase">Authenticated evidence</span>
       </h5>
 
-      {loading ? (
+      <p className="mb-3 text-xs text-slate-500">Capture status is historical metadata, not an image archive. Current images use shared authenticated observation access.</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="h-48 rounded-xl bg-slate-100 border border-slate-200 animate-pulse flex items-center justify-center">
-            <span className="text-xs text-slate-400 font-medium">Loading original…</span>
-          </div>
-          <div className="h-48 rounded-xl bg-slate-100 border border-slate-200 animate-pulse flex items-center justify-center">
-            <span className="text-xs text-slate-400 font-medium">Loading detection overlay…</span>
-          </div>
-        </div>
-      ) : !images.original && !images.annotated ? (
-        <div className="p-6 rounded-xl border border-dashed border-slate-200 bg-white text-center">
-          <CameraOff size={24} className="text-slate-300 mx-auto mb-1.5" />
-          <p className="text-xs text-slate-500 font-medium">Visual evidence unavailable for this observation.</p>
-          <p className="text-[11px] text-slate-400 mt-0.5">Older persisted records or synthetic submissions do not carry stored images.</p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-2">{status('original')}
           {images.original && (
             <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs group flex flex-col">
               <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-700">Original Upload</span>
                 <button
                   type="button"
+                  disabled={states.original !== 'available'}
                   onClick={() => setModalImage({ url: images.original!, title: `Original Image · Observation ${observationId}` })}
                   className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 transition-colors"
                   title="Enlarge original image"
@@ -91,19 +86,19 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                   <Maximize2 size={13} />
                 </button>
               </div>
-              <button type="button" aria-label="Preview original image" onClick={() => setModalImage({ url: images.original!, title: `Original Image · Observation ${observationId}` })} className="bg-slate-950 p-1 flex items-center justify-center min-h-[180px] max-h-[280px]">
+              <button type="button" disabled={states.original !== 'available'} aria-label="Preview original image" onClick={() => setModalImage({ url: images.original!, title: `Original Image · Observation ${observationId}` })} className="bg-slate-950 p-1 flex items-center justify-center min-h-[180px] max-h-[280px]">
                 <img
                   src={images.original}
                   alt={`Original upload for observation ${observationId}`}
                   className="max-h-[260px] w-auto max-w-full object-contain cursor-zoom-in"
-                  onClick={() => setModalImage({ url: images.original!, title: `Original Image · Observation ${observationId}` })}
+                  onLoad={event => markRendered('original', event.currentTarget)}
                   onError={() => markUnavailable('original')}
                   loading="lazy"
                 />
               </button>
             </div>
           )}
-
+          </div><div className="space-y-2">{status('annotated')}
           {images.annotated && (
             <div className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-2xs group flex flex-col">
               <div className="px-3 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
@@ -113,6 +108,7 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                 </span>
                 <button
                   type="button"
+                  disabled={states.annotated !== 'available'}
                   onClick={() => setModalImage({ url: images.annotated!, title: `Detection Overlay · Observation ${observationId}` })}
                   className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/50 transition-colors"
                   title="Enlarge detection overlay"
@@ -121,20 +117,20 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                   <Maximize2 size={13} />
                 </button>
               </div>
-              <button type="button" aria-label="Preview detection overlay" onClick={() => setModalImage({ url: images.annotated!, title: `Detection Overlay · Observation ${observationId}` })} className="bg-slate-950 p-1 flex items-center justify-center min-h-[180px] max-h-[280px]">
+              <button type="button" disabled={states.annotated !== 'available'} aria-label="Preview detection overlay" onClick={() => setModalImage({ url: images.annotated!, title: `Detection Overlay · Observation ${observationId}` })} className="bg-slate-950 p-1 flex items-center justify-center min-h-[180px] max-h-[280px]">
                 <img
                   src={images.annotated}
                   alt={`Detection overlay for observation ${observationId}`}
                   className="max-h-[260px] w-auto max-w-full object-contain cursor-zoom-in"
-                  onClick={() => setModalImage({ url: images.annotated!, title: `Detection Overlay · Observation ${observationId}` })}
+                  onLoad={event => markRendered('annotated', event.currentTarget)}
                   onError={() => markUnavailable('annotated')}
                   loading="lazy"
                 />
               </button>
             </div>
           )}
+          </div>
         </div>
-      )}
 
       {/* Full-view Modal */}
       {modalImage && createPortal(
@@ -167,6 +163,7 @@ export function ObservationEvidenceViewer({ observationId }: Props) {
                 src={modalImage.url}
                 alt={modalImage.title}
                 className="max-h-[80vh] max-w-full object-contain"
+                onError={() => markUnavailable(modalImage.url === images.original ? 'original' : 'annotated')}
               />
             </div>
           </div>

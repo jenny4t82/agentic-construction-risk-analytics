@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { Download, FileText, RefreshCw } from 'lucide-react';
 import { downloadSafetyReport, fetchReportWorkAreas, fetchSafetyReport } from '../api/client';
-import type { SafetyReport, SafetyReportFilters } from '../types';
+import type { AuthUser, SafetyReport, SafetyReportFilters } from '../types';
+import { canReviewAgents } from '../utils/overview';
+import { ConsolidatedReportingPage } from './ConsolidatedReportingPage';
 import { ObservationEvidenceViewer } from './ObservationEvidenceViewer';
 import { ObservationThumbnail } from './ObservationThumbnail';
 import { formatConfidence, formatDateTime, formatHazardType } from '../utils/formatters';
@@ -60,7 +62,18 @@ function EvidenceItem({ item, hasCase, expanded, onToggle }: {
   </article>;
 }
 
-export function ReportsPage() {
+const subscribeReportRoute = (notify: () => void) => { window.addEventListener('hashchange', notify); return () => window.removeEventListener('hashchange', notify); };
+export function ReportsPage({ user }: { user: AuthUser }) {
+  const location = useSyncExternalStore(subscribeReportRoute, () => window.location.hash, () => '#reports');
+  const allowed = canReviewAgents(user.role);
+  const consolidated = allowed && new URLSearchParams(location.split('?')[1] ?? '').get('mode') === 'consolidated';
+  return <div className="min-w-0 space-y-5">
+    <nav aria-label="Reporting modes" className="flex flex-wrap gap-2"><a href="#reports" aria-current={!consolidated ? 'page' : undefined} className={!consolidated ? 'button-primary' : 'button-secondary'}>Safety Reports</a>{allowed && <a href="#reports?mode=consolidated" aria-current={consolidated ? 'page' : undefined} className={consolidated ? 'button-primary' : 'button-secondary'}>Consolidated Reporting</a>}</nav>
+    {consolidated ? <ConsolidatedReportingPage key={`${user.user_id}:${user.role}:${location}`} user={user} /> : <SafetyReportsPage />}
+  </div>;
+}
+
+function SafetyReportsPage() {
   const [areas, setAreas] = useState<string[]>([]);
   const [areaError, setAreaError] = useState<string | null>(null);
   const [areasLoading, setAreasLoading] = useState(true);
@@ -142,7 +155,7 @@ export function ReportsPage() {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local timezone';
 
   return <div className="mx-auto max-w-7xl space-y-6 sm:space-y-8">
-    <header className="rounded-2xl bg-gradient-to-r from-slate-900 to-teal-900 p-5 text-white shadow-sm sm:p-7">
+    <header className="rounded-2xl bg-[var(--ss-forest-dark)] p-5 text-white shadow-sm sm:p-7">
       <p className="page-kicker text-teal-200">Persisted safety records</p>
       <h2 className="page-title mt-2 text-white">Safety Intelligence Reports</h2>
       <p className="page-description mt-2 text-slate-200">Review observation risk, PPE findings, safety cases, recorded alert lifecycle, and a bounded selection of evidence in one report.</p>
@@ -177,11 +190,11 @@ export function ReportsPage() {
     {loading && <p role="status" className="panel p-4 text-sm text-slate-600">Loading canonical report data…</p>}
     {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</p>}
 
-    {report && <main className="space-y-6" aria-label="Safety report preview">
+    {report && <section className="space-y-6" aria-label="Safety report preview">
       <section className="panel space-y-3 p-4 sm:p-6">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
           <div><p className="text-sm font-bold text-teal-800">SafeSite Risk Intelligence</p><h3 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">Safety Intelligence Report</h3></div>
-          <button type="button" onClick={() => void download()} disabled={downloading || !appliedFilters} className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50"><Download size={17} aria-hidden="true" />{downloading ? 'Generating PDF…' : 'Download PDF'}</button>
+          <button type="button" onClick={() => void download()} disabled={downloading || !appliedFilters} className="button-primary"><Download size={17} aria-hidden="true" />{downloading ? 'Generating PDF…' : 'Download PDF'}</button>
         </div>
         <div className="grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
           <p><strong>Period:</strong> {report.scope.window_start || report.scope.window_end ? `${report.scope.window_start ? formatDateTime(report.scope.window_start) : 'Beginning'} through before ${report.scope.window_end ? formatDateTime(report.scope.window_end) : 'present'}` : 'All recorded history'}</p>
@@ -258,6 +271,6 @@ export function ReportsPage() {
       </section>
 
       <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950">{report.disclaimer} Report metrics are sourced from persisted observations, supported findings, latest valid assessment history, alert lifecycle records, and the existing Zone and Recurrence analytics functions. PDF generation is a separate request and may reflect updates made after this preview.</p>
-    </main>}
+    </section>}
   </div>;
 }

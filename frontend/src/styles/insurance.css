@@ -1,0 +1,45 @@
+.insurance-page,.insurance-workspace { min-width:0; width:100%; }
+.insurance-heading { display:flex; justify-content:space-between; gap:1.5rem; align-items:center; flex-wrap:wrap; }
+.insurance-heading .construction-illustration { width:140px; }
+.construction-illustration { width:120px; height:auto; max-width:100%; flex:none; }
+.insurance-empty { display:flex; gap:1.2rem; align-items:center; padding:1.2rem; color:var(--ss-muted); background:var(--ss-pale-sage); border-radius:12px; }
+.insurance-empty h4 { color:var(--ss-ink); font-weight:700; margin-bottom:.4rem; }
+.insurance-kpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,.85fr) minmax(0,.85fr); gap:1rem; }
+.insurance-kpi { padding:1.2rem; position:relative; border-top:3px solid var(--ss-jade); }
+.insurance-kpi h3 { color:var(--ss-muted); font-size:.85rem; font-weight:650; max-width:85%; }
+.insurance-kpi-icon { float:right; color:var(--ss-jade); background:var(--ss-pale-sage); padding:.55rem; border-radius:10px; }
+.insurance-kpi-value { font-size:2.5rem; line-height:1.1; font-weight:750; margin:.9rem 0 .55rem; font-variant-numeric:tabular-nums; }
+.insurance-kpi.is-compact .insurance-kpi-value { font-size:2rem; }
+.insurance-kpi-detail { font-size:.8rem; color:var(--ss-muted); line-height:1.6; }
+.insurance-chart-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.1rem; align-items:start; }
+.insurance-chart { min-width:0; background:transparent; }
+.insurance-chart .ledger-panel { height:100%; }
+.insurance-register { width:100%; overflow-x:auto; position:relative; }
+.insurance-register table { min-width:720px; width:100%; text-align:left; font-size:.85rem; }
+.insurance-register th,.insurance-register td { padding:.9rem; vertical-align:top; }
+.insurance-register code { overflow-wrap:anywhere; }
+.insurance-register caption { text-align:left; padding:.6rem 0; color:var(--ss-muted); }
+.insurance-drawer .ledger-drawer { width:min(900px,100%); padding:1.25rem; overflow-wrap:anywhere; }
+.insurance-drawer .ledger-drawer > header { position:sticky; top:-1.25rem; z-index:2; background:var(--ss-surface); border-bottom:1px solid var(--ss-border); padding:.8rem 0; }
+.insurance-drawer .ledger-drawer > header > button { flex:none; min-width:72px; }
+.insurance-drawer fieldset { border-color:var(--ss-border); }
+.insurance-drawer .panel { box-shadow:none; }
+.insurance-drawer .button-primary { background:var(--ss-jade); color:var(--ss-surface); border-color:var(--ss-jade); }
+.insurance-drawer .button-primary:hover:not(:disabled) { background:var(--ss-jade-hover); }
+.insurance-drawer :is(pre,fieldset,section,article) { min-width:0; max-width:100%; }
+.insurance-drawer pre { overflow-wrap:anywhere; white-space:pre-wrap; }
+.insurance-section-nav { display:flex; gap:.5rem; flex-wrap:wrap; padding:.75rem 0; }
+.insurance-section-nav a { font-size:.8rem; padding:.45rem .65rem; border-radius:8px; color:var(--ss-jade); background:var(--ss-pale-sage); }
+.insurance-section-nav a:hover { background:var(--ss-sage-highlight); }
+.insurance-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.8rem; }
+.insurance-steps > div { border:1px solid var(--ss-border); border-radius:10px; padding:.9rem; font-size:.82rem; }
+.insurance-steps strong { display:block; color:var(--ss-jade); margin-bottom:.3rem; }
+.insurance-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.insurance-detail-actions { display:flex; flex-wrap:wrap; gap:.6rem; }
+.insurance-snapshot { overflow-wrap:anywhere; }
+.insurance-snapshot table { min-width:520px; }
+.insurance-finance-note { display:flex; gap:1rem; align-items:center; }
+.insurance-finance-note .construction-illustration { width:92px; }
+@media(max-width:1100px) { .insurance-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:760px) { .insurance-chart-grid,.insurance-form-grid { grid-template-columns:1fr; } .insurance-steps { grid-template-columns:1fr; } .insurance-drawer .ledger-drawer { padding:1rem; } }
+@media(max-width:480px) { .insurance-kpis { grid-template-columns:1fr; } .insurance-empty { align-items:start; gap:.6rem; flex-direction:column; } .insurance-empty .construction-illustration { width:96px; } .insurance-heading > .construction-illustration { display:none; } }

@@ -39,7 +39,7 @@ export function ZoneAnalyticsPage() {
 
   const categories = selectedArea?.violation_metrics ?? [];
 
-  return <main className="space-y-6 sm:space-y-7">
+  return <section className="space-y-6 sm:space-y-7">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><p className="page-kicker text-teal-700">Pattern review</p><h2 className="page-title text-slate-900">Zone analytics</h2><p className="page-description text-slate-600">Investigate persisted PPE findings by work area. Finding frequency and observation risk are reported as separate measures.</p></div>
       <button type="button" onClick={() => setReloadVersion(value => value + 1)} disabled={loading || rangeInvalid} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:border-teal-400 disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh</button>
@@ -65,6 +65,26 @@ export function ZoneAnalyticsPage() {
         <Stat icon={CalendarDays} label="Fewest recorded hazard findings" value={data.lowest_violation_area?.work_area ?? '—'} detail={data.lowest_violation_area ? data.lowest_violation_area.violation_count + ' finding rows' : 'No findings in this range'} />
       </section>
 
+      <section className="panel p-4 sm:p-5" aria-labelledby="zone-risk-summary-title">
+        <div className="mb-4">
+          <h3 id="zone-risk-summary-title" className="text-lg font-bold text-slate-900">Severity-aware work-area summary</h3>
+          <p className="mt-1 text-sm text-slate-600">{data.zone_risk_summary_methodology} Method: {data.zone_risk_summary_version}. This compares recorded assessments, not a geographic heatmap or an injury prediction. “Unspecified” groups missing, blank, or explicitly unknown work-area labels; it is not an identified physical zone.</p>
+        </div>
+        {!data.violations_by_work_area.length ? <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-600">No supported findings are available for work-area risk comparison in this date range.</p> : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">{data.violations_by_work_area.map(area => {
+          const band = area.highest_observation_risk_band;
+          const riskStyle = band === 'Critical' ? 'border-rose-300 bg-rose-50 text-rose-950' : band === 'High' ? 'border-orange-300 bg-orange-50 text-orange-950' : band === 'Moderate' ? 'border-amber-300 bg-amber-50 text-amber-950' : band === 'Low' ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-slate-300 bg-slate-50 text-slate-800';
+          const pendingObservations = area.overall_observation_risk_distribution.pending ?? 0;
+          const incompleteObservations = area.overall_observation_risk_distribution.incomplete ?? 0;
+          return <article key={area.work_area} className={`rounded-xl border p-4 ${riskStyle}`}>
+            <div className="flex flex-wrap items-start justify-between gap-2"><h4 className="min-w-0 break-words text-base font-bold">{area.work_area}</h4><span className="rounded-full border border-current/20 bg-white/70 px-2.5 py-1 text-xs font-bold">{band ? `Highest completed: ${band}${area.highest_observation_risk_provisional ? ' · provisional' : ''}` : pendingObservations ? 'Pending assessment' : incompleteObservations ? 'Incomplete assessment' : 'No valid risk score'}</span></div>
+            <p className="mt-3 text-sm font-semibold">{area.observation_count} distinct observations · {area.violation_count} supported PPE findings</p>
+            <p className="mt-1 text-xs">{area.highest_observation_risk_score !== null ? `Maximum overall observation score: ${area.highest_observation_risk_score}/100` : 'No valid completed overall score'}{area.highest_risk_observation_ids.length ? ` · ${area.highest_risk_observation_ids.length} supporting observation${area.highest_risk_observation_ids.length === 1 ? '' : 's'}` : ''}</p>
+            <p className="mt-2 text-xs">Assessment completeness: {area.pending_latest_assessment_count} pending and {area.incomplete_latest_assessment_count} incomplete finding assessments; {pendingObservations} pending and {incompleteObservations} incomplete observations.</p>
+            <button type="button" onClick={() => { setSelectedArea(area); setDrawer({ area: area.work_area }); }} className="mt-3 rounded-lg border border-current/30 bg-white/80 px-3 py-2 text-xs font-bold hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900">Inspect supporting observations</button>
+          </article>;
+        })}</div>}
+      </section>
+
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <section className="panel overflow-hidden xl:col-span-2" aria-labelledby="zone-compare-title">
           <div className="panel-heading"><div><h3 id="zone-compare-title">Work-area comparison</h3><p>{data.zone_identifier_note} Ranked by supported detected-hazard rows, not risk severity.</p></div><MapPinned className="text-teal-700" size={20} /></div>
@@ -86,7 +106,7 @@ export function ZoneAnalyticsPage() {
       <p className="text-xs text-slate-500">A work-area label is free text, not a validated zone entity. Frequency describes persisted finding rows; risk classification describes assessment results and does not measure event frequency.</p>
     </>}
     {drawer && <ZoneObservationDrawer area={drawer.area} hazardType={drawer.hazard} window={window} onClose={() => setDrawer(null)} />}
-  </main>;
+  </section>;
 }
 
 function Stat({ icon: Icon, label, value, detail }: { icon: typeof BarChart3; label: string; value: string | number; detail: string }) {

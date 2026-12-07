@@ -1,5 +1,11 @@
 import type {
   AssessmentContextResponse,
+  ComplianceChecklist,
+  ComplianceEvaluation,
+  ComplianceEvaluationListItem,
+  ComplianceOverview,
+  CompliancePolicy,
+  ComplianceReviewRecord,
   ObservationFilters,
   ObservationQueryResponse,
   AssessmentsResponse,
@@ -8,6 +14,8 @@ import type {
   AuthUser,
   ExperimentalSafetyDetectResponse,
   ImageAssessmentParams,
+  InsurancePreviewRequest,
+  InsurancePreviewResponse,
   ObservationDetailResponse,
   PendingAssessmentContext,
   SafetyAnalyticsResponse,
@@ -19,15 +27,75 @@ import type {
   SafetyReport,
   SafetyReportFilters,
   TokenResponse,
+  WorkAreaPolicyAssignment,
   WorkAreaRecurrenceResponse,
 } from '../types';
 
+import { insuranceValidationError } from '../utils/insurancePreview.ts';
+import { isComplianceAnalytics } from '../utils/complianceDashboard.ts';
+import { isInsuranceAnalytics } from '../utils/insuranceDashboard.ts';
+import type { ConsolidatedReport, ReportSelection } from '../types/reporting';
+import { consolidatedFilename, isConsolidatedReport, isFingerprint, reportSelection, sameReportSelection } from '../utils/consolidatedReporting.ts';
+import type { InsuranceHistoryPage, InsuranceAssessmentSummary, InsuranceAssessment, InsuranceCreateInput, InsuranceDraft, InsuranceDraftRevision, InsuranceHumanReview, InsurancePage, InsuranceReviewInput, InsuranceUpdateInput } from '../types';
+
 const TOKEN_KEY = 'safesite.access_token';
 
-export async function queryObservations(filters: ObservationFilters = {}): Promise<ObservationQueryResponse> {
+export async function fetchComplianceObservationQueue(filters: import('../types').ComplianceQueueFilters = {}, signal?: AbortSignal): Promise<import('../types').ComplianceQueuePage> {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') query.set(key, String(value)); });
+  const response = await apiFetch(`/compliance/observations?${query}`, { signal });
+  if (!response.ok) throw new ApiError(response.status, await parseError(response, 'Compliance queue unavailable'));
+  const page = await response.json() as import('../types').ComplianceQueuePage;
+  if (!page || !Array.isArray(page.items) || !Number.isInteger(page.total) || page.total < 0 || !Number.isInteger(page.limit) || page.limit < 1 || !Number.isInteger(page.offset) || page.offset < 0 || page.items.length > page.limit || new Set(page.items.map(item => item?.observation?.observation_id)).size !== page.items.length || page.items.some(item => !item?.observation?.observation_id || !['not_checked', 'evaluated', 'reviewed'].includes(item.workflow_status) || (item.workflow_status !== 'not_checked' && !item.latest_evaluation?.evaluation_id) || (item.latest_evaluation && item.latest_evaluation.observation_id !== item.observation.observation_id) || (item.workflow_status === 'not_checked' && item.latest_evaluation !== null))) {
+    throw new ApiError(502, 'Invalid Compliance queue response');
+  }
+  return page;
+}
+
+async function checkReportingResponse(response: Response): Promise<void> {
+  if (response.ok) return;
+  let code = 'request_failed';
+  try {
+    const body = await response.json() as { detail?: { code?: unknown } };
+    if (body.detail?.code === 'source_changed') code = 'source_changed';
+  } catch { /* Untrusted error text is never displayed. */ }
+  throw new ReportingApiError(response.status, code);
+}
+
+export async function previewConsolidatedReport(selection: ReportSelection, signal?: AbortSignal): Promise<ConsolidatedReport> {
+  const selected = reportSelection(selection);
+  const response = await apiFetch('/reports/consolidated/preview', { method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selected) });
+  await checkReportingResponse(response);
+  if (!response.headers.get('content-type')?.toLowerCase().includes('application/json')) throw new ReportingApiError(502, 'unsupported_report');
+  let value: unknown;
+  try { value = await response.json(); } catch { throw new ReportingApiError(502, 'unsupported_report'); }
+  if (!isConsolidatedReport(value) || !sameReportSelection(value.selection, selected)
+      || (selected.kind !== 'incident' ? value.identity.observation_id !== selected.observation_id
+        || (selected.compliance_evaluation_id != null && value.compliance.evaluation_id !== selected.compliance_evaluation_id)
+        : value.identity.incident_id !== selected.incident_id
+        || (selected.insurance_assessment_id != null && value.insurance.assessment_id !== selected.insurance_assessment_id))) {
+    throw new ReportingApiError(502, 'unsupported_report');
+  }
+  return value;
+}
+
+export async function downloadConsolidatedReport(selection: ReportSelection, fingerprint: string, signal?: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+  if (!isFingerprint(fingerprint)) throw new ReportingApiError(422, 'invalid_fingerprint');
+  const response = await apiFetch('/reports/consolidated/download', { method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ selection: reportSelection(selection), expected_source_fingerprint: fingerprint }) });
+  await checkReportingResponse(response);
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/pdf') throw new ReportingApiError(502, 'unsupported_report');
+  const blob = await response.blob();
+  if (await blob.slice(0, 5).text() !== '%PDF-') throw new ReportingApiError(502, 'unsupported_report');
+  return { blob, filename: consolidatedFilename(response.headers.get('content-disposition')) };
+}
+
+export async function queryObservations(filters: ObservationFilters = {}, signal?: AbortSignal): Promise<ObservationQueryResponse> {
   const query = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) query.set(key, String(value)); });
-  const res = await apiFetch(`/observation-query?${query}`);
+  const res = await apiFetch(`/observation-query?${query}`, { signal });
   const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
   if (!contentType.includes('application/json')) {
     throw new ApiError(res.status, `Safety Incidents API returned a non-JSON response (HTTP ${res.status}). Check the /observation-query proxy to http://127.0.0.1:8000 and restart the frontend dev server if needed.`);
@@ -70,10 +138,17 @@ export function clearAccessToken(): void {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly fieldErrors: Record<string, string>;
+  constructor(status: number, message: string, fieldErrors: Record<string, string> = {}) {
     super(message);
     this.status = status;
+    this.fieldErrors = fieldErrors;
   }
+}
+
+export class ReportingApiError extends ApiError {
+  readonly code: string;
+  constructor(status: number, code: string) { super(status, 'Consolidated report request failed'); this.code = code; }
 }
 
 async function parseError(res: Response, fallback: string): Promise<string> {
@@ -122,6 +197,132 @@ export async function fetchCurrentUser(): Promise<AuthUser> {
   const res = await apiFetch('/auth/me');
   if (!res.ok) throw new ApiError(res.status, await parseError(res, 'Session is no longer valid'));
   return await res.json() as AuthUser;
+}
+
+async function parseComplianceJson<T>(res: Response, fallback: string): Promise<T> {
+  const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!contentType.includes('application/json')) {
+    throw new ApiError(res.status, `Policy Checklist API returned a non-JSON response (HTTP ${res.status}). Check that the /compliance Vite proxy targets FastAPI at http://127.0.0.1:8000.`);
+  }
+  if (!res.ok) throw new ApiError(res.status, await parseError(res, fallback));
+  try {
+    return await res.json() as T;
+  } catch {
+    throw new ApiError(res.status, 'Policy Checklist API returned invalid JSON. Check the backend response and try again.');
+  }
+}
+
+export async function fetchCompliancePolicies(): Promise<CompliancePolicy[]> {
+  const res = await apiFetch('/compliance/policies');
+  return await parseComplianceJson<CompliancePolicy[]>(res, 'Unable to load policy catalog');
+}
+
+export async function fetchObservationComplianceChecklist(observationId: string, signal?: AbortSignal): Promise<ComplianceChecklist> {
+  const res = await apiFetch(`/compliance/observations/${encodeURIComponent(observationId)}/checklist`, { signal });
+  return await parseComplianceJson<ComplianceChecklist>(res, 'Unable to evaluate policy checklist');
+}
+
+export async function previewInsuranceObservation(observationId: string, input: InsurancePreviewRequest): Promise<InsurancePreviewResponse> {
+  const res = await apiFetch(`/insurance/observations/${encodeURIComponent(observationId)}/preview`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  });
+  const contentType = res.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!contentType.includes('application/json')) {
+    throw new ApiError(res.status, `Insurance preview returned a non-JSON response (HTTP ${res.status}). Check that the backend API proxy is available.`);
+  }
+  if (!res.ok) {
+    const error = insuranceValidationError(await res.json().catch(() => null));
+    throw new ApiError(res.status, error.message, error.fields);
+  }
+  try {
+    return await res.json() as InsurancePreviewResponse;
+  } catch {
+    throw new ApiError(res.status, 'Insurance preview returned invalid JSON. Try again or contact the administrator.');
+  }
+}
+
+async function insuranceRequest<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await apiFetch(path, { method, ...(body === undefined ? {} : {
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }) });
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new ApiError(response.status, 'Insurance API returned a non-JSON response. Check the backend connection.');
+  }
+  let result: unknown;
+  try { result = await response.json(); }
+  catch { throw new ApiError(response.status, 'Insurance API returned invalid JSON. Retry without changing the pending action.'); }
+  if (!response.ok) {
+    const error = insuranceValidationError(result);
+    throw new ApiError(response.status, error.message, error.fields);
+  }
+  return result as T;
+}
+
+export function listInsuranceIncidents(filters: { q?: string; observation_id?: string; limit?: number; offset?: number } = {}) {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) query.set(key, String(value)); });
+  return insuranceRequest<InsurancePage<InsuranceDraft>>(`/insurance/incidents?${query}`);
+}
+export const fetchInsuranceDraft = (id: string) => insuranceRequest<InsuranceDraft>(`/insurance/incidents/${encodeURIComponent(id)}`);
+export const fetchInsuranceDraftRevisions = (id: string) => insuranceRequest<InsurancePage<InsuranceDraftRevision>>(`/insurance/incidents/${encodeURIComponent(id)}/draft-revisions`);
+export const createInsuranceIncident = (input: InsuranceCreateInput, key: string) => insuranceRequest<InsuranceDraftRevision>('/insurance/incidents', 'POST', { ...input, idempotency_key: key });
+export const updateInsuranceDraft = (id: string, input: InsuranceUpdateInput, key: string) => insuranceRequest<InsuranceDraftRevision>(`/insurance/incidents/${encodeURIComponent(id)}/draft`, 'PUT', { ...input, idempotency_key: key });
+export const fetchInsuranceAssessments = (id: string) => insuranceRequest<InsurancePage<InsuranceAssessment>>(`/insurance/incidents/${encodeURIComponent(id)}/assessments`);
+export const fetchInsuranceAssessment = (id: string) => insuranceRequest<InsuranceAssessment>(`/insurance/assessments/${encodeURIComponent(id)}`);
+export const saveInsuranceAssessment = (id: string, revision: number, key: string) => insuranceRequest<InsuranceAssessment>(`/insurance/incidents/${encodeURIComponent(id)}/assessments`, 'POST', { expected_draft_revision: revision, idempotency_key: key });
+export const submitInsuranceReview = (id: string, input: InsuranceReviewInput, key: string) => insuranceRequest<InsuranceHumanReview>(`/insurance/assessments/${encodeURIComponent(id)}/reviews`, 'POST', { ...input, idempotency_key: key });
+export const fetchInsuranceReviews = (id: string) => insuranceRequest<InsurancePage<InsuranceHumanReview>>(`/insurance/assessments/${encodeURIComponent(id)}/reviews`);
+
+export async function fetchWorkAreaPolicyAssignments(workArea?: string): Promise<{ items: WorkAreaPolicyAssignment[]; total: number }> {
+  const query = new URLSearchParams();
+  if (workArea?.trim()) query.set('work_area', workArea.trim());
+  const suffix = query.size ? `?${query.toString()}` : '';
+  return await parseComplianceJson(await apiFetch(`/compliance/work-area-policies${suffix}`), 'Unable to load work-area policy configuration');
+}
+
+export async function configureWorkAreaPolicy(input: Pick<WorkAreaPolicyAssignment, 'work_area' | 'rule_id' | 'applicability' | 'source_reference'> & { required_components?: string[] | null }): Promise<WorkAreaPolicyAssignment> {
+  return await parseComplianceJson(await apiFetch('/compliance/work-area-policies', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), 'Unable to save work-area policy configuration');
+}
+
+export async function verifyWorkAreaPolicyAssignment(assignmentId: number): Promise<WorkAreaPolicyAssignment> {
+  return await parseComplianceJson(await apiFetch(`/compliance/work-area-policies/${assignmentId}/verify`, { method: 'POST' }), 'Unable to verify work-area policy configuration');
+}
+
+export async function fetchWorkAreaPolicyHistory(assignmentId: number): Promise<{ items: WorkAreaPolicyAssignment[]; total: number }> {
+  return await parseComplianceJson(await apiFetch(`/compliance/work-area-policies/${assignmentId}/history`), 'Unable to load policy assignment history');
+}
+
+export async function saveComplianceEvaluation(observationId: string, idempotencyKey: string): Promise<ComplianceEvaluation> {
+  return await parseComplianceJson(await apiFetch(`/compliance/observations/${encodeURIComponent(observationId)}/evaluations`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idempotency_key: idempotencyKey }),
+  }), 'Unable to save compliance evaluation');
+}
+
+export async function fetchComplianceEvaluations(filters: { observation_id?: string; evaluation_status?: 'completed' | 'needs_review'; limit?: number; offset?: number } = {}, signal?: AbortSignal): Promise<{ items: ComplianceEvaluationListItem[]; total: number; limit: number; offset: number }> {
+  const query = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) query.set(key, String(value)); });
+  return await parseComplianceJson(await apiFetch(`/compliance/evaluations?${query.toString()}`, { signal }), 'Unable to load compliance records');
+}
+
+export async function fetchComplianceOverview(): Promise<ComplianceOverview> {
+  return await parseComplianceJson(await apiFetch('/compliance/overview'), 'Unable to load compliance overview');
+}
+
+export async function fetchComplianceEvaluation(evaluationId: string, signal?: AbortSignal): Promise<ComplianceEvaluation> {
+  return await parseComplianceJson(await apiFetch(`/compliance/evaluations/${encodeURIComponent(evaluationId)}`, { signal }), 'Unable to load compliance evaluation');
+}
+
+export type ComplianceReviewInput =
+  | { idempotency_key: string; review_kind: 'manual_assessment'; compliance_status: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN' | 'NOT_CHECKED'; note: string; evidence_reference?: string }
+  | { idempotency_key: string; review_kind?: 'decision'; decision: ComplianceReviewRecord['decision']; note: string; evidence_reference?: string }
+  | { idempotency_key: string; review_kind: 'positive_inspection'; inspection_result: NonNullable<ComplianceReviewRecord['inspection_result']>; note: string; evidence_reference: string };
+
+export async function submitComplianceReview(evaluationResultId: number, input: ComplianceReviewInput): Promise<ComplianceReviewRecord> {
+  return await parseComplianceJson(await apiFetch(`/compliance/evaluation-results/${evaluationResultId}/reviews`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }), 'Unable to record compliance review');
 }
 
 export interface ObservationsResult {
@@ -272,11 +473,14 @@ export function getObservationImageUrl(
 
 export async function fetchObservationImage(
   observationId: string,
-  variant: 'original' | 'annotated'
+  variant: 'original' | 'annotated',
+  signal?: AbortSignal,
 ): Promise<string> {
-  const res = await apiFetch(getObservationImageUrl(observationId, variant));
+  const res = await apiFetch(getObservationImageUrl(observationId, variant), { signal });
   if (!res.ok) throw new ApiError(res.status, await parseError(res, 'Image unavailable'));
-  return URL.createObjectURL(await res.blob());
+  const blob = await res.blob();
+  signal?.throwIfAborted();
+  return URL.createObjectURL(blob);
 }
 
 export async function fetchAlerts(observationId?: string): Promise<AlertDetailResponse[]> {
@@ -427,3 +631,30 @@ export async function submitExperimentalSafetyDetect(
 
   return (await res.json()) as ExperimentalSafetyDetectResponse;
 }
+
+export async function fetchComplianceAnalytics(filters: import('../types').ComplianceAnalyticsFilters = {}): Promise<import('../types').ComplianceAnalytics> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value !== undefined) params.set(key, value); });
+  const response = await apiFetch(`/compliance/analytics?${params}`);
+  if (!response.ok) throw new ApiError(response.status, await parseError(response, 'Compliance analytics unavailable'));
+  const data = await response.json();
+  if (!isComplianceAnalytics(data)) {
+    throw new ApiError(502, 'Unsupported Compliance analytics response');
+  }
+  return data as import('../types').ComplianceAnalytics;
+}
+
+export async function fetchInsuranceAnalytics(filters: import('../types').InsuranceAnalyticsFilters = {}): Promise<import('../types').InsuranceAnalytics> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key,value]) => { if (value !== undefined) params.set(key,value); });
+  const response = await apiFetch(`/insurance/analytics?${params}`);
+  if (!response.ok) throw new ApiError(response.status, await parseError(response,'Insurance analytics unavailable'));
+  let data: unknown;
+  try { data = await response.json(); } catch { throw new ApiError(502,'Invalid Insurance analytics response'); }
+  if (!isInsuranceAnalytics(data)) throw new ApiError(502,'Unsupported or incomplete Insurance analytics response');
+  return data;
+}
+
+export const fetchInsuranceDraftRevisionPage = (id: string, before?: number) => insuranceRequest<InsuranceHistoryPage<InsuranceDraftRevision>>(`/insurance/incidents/${encodeURIComponent(id)}/draft-revisions?limit=20${before === undefined ? "" : `&before=${before}`}`);
+
+export const fetchInsuranceAssessmentPage = (id: string, before?: number) => insuranceRequest<InsuranceHistoryPage<InsuranceAssessmentSummary>>(`/insurance/incidents/${encodeURIComponent(id)}/assessments?limit=20${before === undefined ? "" : `&before=${before}`}`);

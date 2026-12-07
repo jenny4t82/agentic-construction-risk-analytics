@@ -279,6 +279,16 @@ export function ObservationRow({
       {/* Expandable Inspection Details Drawer */}
       {isExpanded && (
         <div className="p-5 sm:p-6 bg-slate-50/70 border-t border-slate-100 space-y-6 text-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-100 bg-white p-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Policy checklist preview</p>
+              <p className="mt-1 text-xs text-slate-600">Read-only project policy examples; applicability may require human review.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <a className="button-secondary" href={`#compliance?observation_id=${encodeURIComponent(obs.observation_id)}`}>Open checklist for this observation</a>
+              <a className="button-secondary" href={`#incident-review?observation_id=${encodeURIComponent(obs.observation_id)}`}>Open Incident Review</a>
+            </div>
+          </div>
           {/* Section 1: Two-column layout (Images on Left, Area/Context/Decision on Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Left: Images */}

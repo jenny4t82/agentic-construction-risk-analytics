@@ -309,7 +309,7 @@ export function ObservationHistory({
             </p>
           </div>
           <h2 className="page-title text-slate-900">
-            Safety Incidents
+            Safety Observations
           </h2>
           <p className="page-description text-slate-600">
             Investigate observations, review PPE findings, and manage assessments.
@@ -686,7 +686,7 @@ export function ObservationHistory({
           <div className="flex items-start gap-2.5">
             <AlertTriangle size={18} className="text-rose-600 shrink-0 mt-0.5" />
             <div>
-              <h4 className="font-bold text-rose-900 text-sm">Failed to Query Safety Incidents</h4>
+              <h4 className="font-bold text-rose-900 text-sm">Failed to Query Safety Observations</h4>
               <p className="text-xs text-rose-700 mt-0.5">{errorMessage}</p>
             </div>
           </div>
@@ -725,7 +725,7 @@ export function ObservationHistory({
       {isDbConfigured && !isLoading && !errorMessage && displayItems.length === 0 && (
         <div className="p-12 text-center rounded-2xl border border-dashed border-slate-300 bg-white shadow-2xs">
           <Filter size={32} className="text-slate-300 mx-auto mb-2" />
-          <h3 className="font-bold text-slate-800 text-base">No Matching Safety Incidents</h3>
+          <h3 className="font-bold text-slate-800 text-base">No Matching Safety Observations</h3>
           <p className="text-xs text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
             {hasActiveFilters
               ? 'No observations match your current filter criteria. Try adjusting your risk filter, search query, or date range.'

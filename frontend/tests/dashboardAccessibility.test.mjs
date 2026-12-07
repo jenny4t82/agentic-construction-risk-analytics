@@ -1,0 +1,10 @@
+﻿import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+const upload=readFileSync(new URL('../src/components/ImageUploader.tsx',import.meta.url),'utf8');
+const page=readFileSync(new URL('../src/components/PolicyChecklistPage.tsx',import.meta.url),'utf8');
+test('native picker button has explicit type, name, focus indicator and one activation handler',()=>{assert.match(upload,/<button type="button" onClick=\{\(\) => fileInputRef.current\?\.click\(\)\}[^>]*focus-visible[^>]*>Choose site image<\/button>/);assert.equal(upload.split('fileInputRef.current?.click()').length-1,1);});
+test('all Analysis context controls have unique useId-based label associations',()=>{assert.match(upload,/const fieldId = useId\(\)/);for(const id of ['work-area','observation-id','duration','repetition','people']){assert.ok(upload.includes('htmlFor={`${fieldId}-'+id+'`}'));assert.ok(upload.includes('id={`${fieldId}-'+id+'`}'));}});
+test('validation drop preview and explicit submit contracts preserved',()=>{for(const text of ['onDrop={handleDrop}','onDragOver={handleDragOver}',"['image/jpeg', 'image/png']",'MAX_IMAGE_SIZE','onSubmit={handleSubmit}','Site inspection preview'])assert.ok(upload.includes(text));});
+test('saved legacy content stays raw and separate from unsaved current preview',()=>{assert.match(page,/aria-label="Saved evaluation record"/);assert.match(page,/Stored result: \{result.result\}/);assert.match(page,/Original stored legacy results and review history/);assert.match(page,/These checks and the summary below are not part of the selected saved evaluation/);assert.match(page,/Unsaved current PPE preview/);assert.match(page,/safesite-ppe-check-v1/);});
+test('original effective history and review save actions preserved',()=>{for(const text of ['Original automated outcome','Effective outcome','Original AI assessment','recordInspection','submitComplianceReview','Save Evaluation','View Saved Evaluation','if (!active) return','complianceWorkflowLabel(saved, known)'])assert.ok(page.includes(text));});

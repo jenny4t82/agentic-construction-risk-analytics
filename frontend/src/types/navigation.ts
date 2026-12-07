@@ -1,14 +1,16 @@
-export type AppSection = 'overview' | 'incidents' | 'alerts' | 'zones' | 'recurrence' | 'analysis' | 'reports';
+export type AppSection = 'overview' | 'incidents' | 'alerts' | 'zones' | 'recurrence' | 'analysis' | 'reports' | 'compliance' | 'incident-review';
 export type AppPage = AppSection | 'profile' | 'settings';
 
 export const appSectionOptions: { id: AppSection; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
+  { id: 'overview', label: 'Dashboard' },
   { id: 'analysis', label: 'AI Safety Analysis' },
-  { id: 'incidents', label: 'Safety Incidents' },
+  { id: 'incidents', label: 'Safety Observations' },
   { id: 'alerts', label: 'Safety Cases / Alert Register' },
   { id: 'zones', label: 'Zone Analytics' },
   { id: 'recurrence', label: 'Recurrence Analytics' },
   { id: 'reports', label: 'Safety Reports' },
+  { id: 'compliance', label: 'Compliance Dashboard' },
+  { id: 'incident-review', label: 'Insurance Dashboard' },
 ];
 
 export function isAppSection(value: unknown): value is AppSection {

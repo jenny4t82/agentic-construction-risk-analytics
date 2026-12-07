@@ -7,6 +7,349 @@ export interface AuthUser {
   role: UserRole;
 }
 
+export interface CompliancePolicy {
+  rule_id: string;
+  name: string;
+  category: string;
+  requirement: string;
+  related_hazard_type: string | null;
+  explicit_model_label: string | null;
+  required_components: string[] | null;
+  evaluation_method: string;
+  applicable_conditions: string;
+  evidence_expectations: string;
+  automatic_assessment_supported: boolean;
+  manual_inspection_required: boolean;
+  policy_version: string;
+  operational: boolean;
+  configuration_status: 'verified' | 'unverified' | 'mixed' | 'not_configured' | 'unavailable';
+  verified_assignment_count: number;
+  unverified_assignment_count: number;
+}
+
+export interface WorkAreaPolicyAssignment {
+  applicability_state?: 'Applicable' | 'Non-applicable' | 'Unverified';
+  assignment_id: number;
+  work_area: string;
+  rule_id: string;
+  policy_version: string;
+  applicability: 'applicable' | 'not_applicable';
+  source_reference: string;
+  required_components: string[] | null;
+  revision: number;
+  supersedes_assignment_id: number | null;
+  configured_by_user_id: string;
+  configured_at: string;
+  verification_state: 'unverified' | 'verified';
+  verified_by_user_id: string | null;
+  verified_at: string | null;
+}
+
+export interface ComplianceEvaluationListItem {
+  evaluation_id: string;
+  observation_id: string;
+  work_area: string | null;
+  policy_version: string;
+  evaluation_status: 'completed' | 'needs_review';
+  evaluated_at: string;
+  created_by_user_id: string;
+}
+
+export interface ComplianceQueueFilters {
+  observation_id?: string;
+  work_area?: string;
+  start?: string;
+  end?: string;
+  workflow?: 'all' | 'not_checked' | 'evaluated' | 'reviewed';
+  limit?: number;
+  offset?: number;
+}
+export interface ComplianceQueuePage {
+  items: { observation: ObservationDetailResponse; latest_evaluation: ComplianceEvaluationListItem | null;
+    workflow_status: 'not_checked' | 'evaluated' | 'reviewed' }[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ComplianceEvaluationResult {
+  compliance_status?: 'Compliant' | 'Non-compliant' | 'Needs verification' | 'Not checked';
+  status_code?: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN' | 'NOT_CHECKED';
+  applicability_state?: 'Applicable' | 'Non-applicable' | 'Unverified';
+  evaluation_result_id: number;
+  rule_id: string;
+  policy_version: string;
+  check_id: string;
+  result: ComplianceChecklistResult['result'];
+  review_required: boolean;
+  snapshot: ComplianceChecklistResult;
+  review_history: ComplianceReviewRecord[];
+  effective_outcome?: AutomaticPpeCheck['outcome'];
+}
+
+export interface ComplianceReviewRecord {
+  review_id: number;
+  evaluation_result_id?: number;
+  reviewer_user_id: string;
+  decision: 'approved' | 'rejected' | 'more_evidence';
+  review_kind?: 'decision' | 'positive_inspection' | 'manual_assessment';
+  compliance_status?: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN' | 'NOT_CHECKED' | null;
+  inspection_result?: 'confirmed_present' | 'observed_absent' | 'inconclusive' | null;
+  inspection_context?: { observation_id?: string | null; work_area?: string | null; rule_id?: string | null; policy_version?: string | null } | null;
+  note: string;
+  evidence_reference: string | null;
+  created_at: string;
+}
+
+export interface ComplianceEvaluation extends ComplianceEvaluationListItem {
+  results: ComplianceEvaluationResult[];
+  event_snapshot?: Record<string, unknown>;
+}
+
+export interface InsurancePreviewRequest {
+  incident_id: string;
+  incident_occurred_at?: string;
+  severity_evidence: { source_reference: string; reported_severity: 'none_reported' | 'minor' | 'moderate' | 'serious' | 'fatal' | 'unknown' }[];
+  financials: {
+    currency: string;
+    basis: 'recorded' | 'hypothetical' | null;
+    source_reference: string | null;
+    medical_cost: string | null;
+    property_damage_cost: string | null;
+    business_interruption_cost: string | null;
+    other_cost: string | null;
+  };
+}
+
+export interface InsurancePreviewResponse {
+  preview_only: true;
+  persisted: false;
+  observation: {
+    observation_id: string;
+    observed_at: string;
+    work_area: string | null;
+    overall_risk: { overall_risk_score: number | null; overall_risk_band: RiskBand | null; overall_risk_status: string; overall_risk_provisional: boolean; pending_assessment_count: number; incomplete_assessment_count: number };
+    findings: {
+      detected_hazard_id: number;
+      hazard_type: string;
+      source_label: string;
+      detection_confidence: number | null;
+      evidence_reference: Record<string, unknown>;
+      assessment_history: Record<string, unknown>[];
+      latest_effective_assessment: Record<string, unknown>;
+    }[];
+  };
+  alerts: { alert_id: number; status: AlertStatus; created_at: string; review_required: boolean }[];
+  safety_case: { case_id: string; case_status: SafetyCaseStatus; alert_count: number; unresolved_alert_count: number } | null;
+  evidence: { original_available: boolean; annotated_available: boolean; references: Record<string, unknown>[] };
+  compliance: {
+    availability: string;
+    review_status: string;
+    review_required: boolean;
+    message: string;
+    evaluation_count: number;
+    latest_evaluation: null | {
+      evaluation_id: string;
+      observation_id: string;
+      policy_version: string;
+      evaluation_status: string;
+      evaluated_at: string;
+      results: {
+        evaluation_result_id: number;
+        rule_id: string;
+        result: ComplianceChecklistResult['result'];
+        review_required: boolean;
+        review_history: ComplianceReviewRecord[];
+        original_automated_outcome?: string;
+        effective_outcome?: AutomaticPpeCheck['outcome'] | null;
+        interpretation_supported?: boolean;
+        snapshot?: Record<string, unknown>;
+        policy_context?: { applicability: string; work_area: string | null; policy_version: string; rule_id: string };
+        decoded_review_history?: ComplianceReviewRecord[];
+        latest_review?: ComplianceReviewRecord | null;
+      }[];
+    };
+  };
+  insurance_report: {
+    schema_version: string;
+    incident_id: string;
+    occurred_at: string | null;
+    observation_id: string | null;
+    alert_ids: number[];
+    compliance_evaluation_id: string | null;
+    review_required: boolean;
+    human_review_before_external_use: boolean;
+    claim_decision: null;
+    explanation: string;
+    severity: { severity: string; status: string; review_required: boolean; evidence_references: string[]; rule_version: string; explanation: string };
+    exposure: { currency: string; basis: string | null; source_reference: string | null; known_subtotal: string | null; total_exposure: string | null; missing_components: string[]; status: string; review_required: boolean; rule_version: string; explanation: string; components: { name: string; amount: string | null }[] };
+  };
+  source_references: Record<string, unknown>[];
+  provenance: Record<string, unknown>;
+}
+
+export interface InsuranceDraftFields {
+  observation_id: string | null;
+  incident_occurred_at: string | null;
+  severity_evidence: InsurancePreviewRequest['severity_evidence'];
+  financials: InsurancePreviewRequest['financials'];
+}
+
+export interface InsuranceDraft extends InsuranceDraftFields {
+  incident_id: string;
+  draft_revision: number;
+  created_by_user_id: string;
+  updated_by_user_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InsuranceHistoryPage<T> { items: T[]; limit: number; has_more: boolean; next_before: number | null }
+export type InsuranceAssessmentSummary = Omit<InsuranceAssessment, 'input_snapshot' | 'report_snapshot' | 'source_references' | 'review_history'> & { review_count: number };
+
+export interface InsuranceDraftRevision {
+  idempotency_key: string;
+  draft_revision_id: number;
+  incident_id: string;
+  revision_number: number;
+  mutation_type: 'created' | 'updated';
+  actor_user_id: string;
+  created_at: string;
+  draft_snapshot: InsuranceDraftFields & { incident_id: string };
+}
+
+export interface InsuranceHumanReview {
+  review_id: number;
+  assessment_id: string;
+  reviewer_user_id: string;
+  decision: 'reviewed' | 'more_information_required';
+  note: string;
+  evidence_reference: string | null;
+  created_at: string;
+}
+
+export type InsuranceReportSnapshot = Omit<InsurancePreviewResponse, 'preview_only' | 'persisted' | 'observation'> & {
+  preview_only: boolean;
+  persisted: boolean;
+  observation: InsurancePreviewResponse['observation'] | null;
+};
+
+export interface InsuranceAssessment {
+  assessment_id: string;
+  incident_id: string;
+  assessment_version: number;
+  draft_revision_number: number;
+  observation_id: string | null;
+  compliance_evaluation_id: string | null;
+  report_schema_version: string;
+  severity_rule_version: string;
+  exposure_rule_version: string;
+  input_snapshot: InsuranceDraftFields & { incident_id: string; draft_revision: number };
+  report_snapshot: InsuranceReportSnapshot;
+  source_references: Record<string, unknown>[];
+  created_by_user_id: string;
+  created_at: string;
+  review_history: InsuranceHumanReview[];
+}
+
+export interface InsurancePage<T> { items: T[]; total: number; limit?: number; offset?: number }
+export type InsuranceCreateInput = InsuranceDraftFields & { incident_id: string };
+export type InsuranceUpdateInput = InsuranceDraftFields & { expected_revision: number };
+export type InsuranceReviewInput = Pick<InsuranceHumanReview, 'decision' | 'note' | 'evidence_reference'>;
+
+export interface ComplianceOverview {
+  verified_policy_assignment_count: number;
+  saved_evaluation_count: number;
+  violation_result_count: number;
+  needs_review_result_count: number;
+  reviewed_result_count: number;
+  review_pending_result_count: number;
+  counting_units: Record<string, string>;
+}
+
+export interface ComplianceChecklistResult {
+  check_id: string;
+  observation_id: string;
+  detected_hazard_id: number | null;
+  rule_id: string;
+  policy_version: string;
+  result: 'Pass' | 'Violation' | 'Needs Review' | 'Not Applicable';
+  applicability: 'applicable' | 'not_applicable' | 'unknown';
+  reason: string;
+  evidence_references: Record<string, unknown>[];
+  checked_at: string;
+  review_required: boolean;
+  review_status: 'required' | 'not_required';
+}
+
+export interface ComplianceChecklist {
+  observation_id: string;
+  observed_at: string;
+  policy_version: string;
+  preview_only: boolean;
+  checked_at: string;
+  related_alerts: { alert_id: number; status: 'open' | 'acknowledged' | 'resolved' | 'dismissed' }[];
+  results: ComplianceChecklistResult[];
+  demo_ppe_screening?: DemoPPEScreening | null;
+  automatic_ppe_evaluation?: AutomaticPpeEvaluation | null;
+  catalogue_evaluation?: { results: { rule_id: string; applicability_state: string; compliance_status: string; automatic_assessment_supported: boolean }[] } | null;
+}
+
+export interface AutomaticPpeCheck {
+  check_id: string;
+  rule_id: string;
+  rule_version: string;
+  outcome: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN';
+  reason: string;
+  screening_confidence: number | null;
+  evidence_references: Record<string, unknown>[];
+  detected_hazard_ids: number[];
+  review_required: boolean;
+  applicability: string;
+  evaluation_result_id?: number;
+  review_history?: ComplianceReviewRecord[];
+  effective_outcome?: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN';
+}
+
+export interface AutomaticPpeEvaluation {
+  observation_id: string;
+  observed_at: string;
+  policy_version: string;
+  evaluated_at: string;
+  preview_only: boolean;
+  overall_outcome: 'COMPLIANT' | 'NON_COMPLIANT' | 'UNCERTAIN';
+  results: AutomaticPpeCheck[];
+  metrics: { compliance_rate: number | null; compliant_checks: number; non_compliant_checks: number; uncertain_checks: number; unassessed_checks: number; denominator: number };
+}
+
+export interface DemoPPEScreening {
+  name: string;
+  rule_version: string;
+  policy_version: string;
+  provisional: boolean;
+  preview_only: boolean;
+  applicability_basis: string;
+  policy_count: number;
+  assessed_count: number;
+  potential_violation_count: number;
+  supported_met_count: number;
+  uncertain_count: number;
+  unmatched_finding_count: number;
+  percentage_supported_met: number | null;
+  percentage_denominator: number;
+  methodology: string;
+  confidence_review_cutoff: number;
+  status: string;
+  results: {
+    rule_id: string; name: string; requirement: string;
+    result: 'Supported as met' | 'Potential violation' | 'Needs Review';
+    potential_violation: boolean; sufficient_evidence: boolean; human_review_required: boolean;
+    reason: string; missing_information: string[];
+    evidence_references: Record<string, unknown>[];
+    findings: { detected_hazard_id: number; source_label: string; hazard_type: string; confidence: number | null; evidence_references: Record<string, unknown>[] }[];
+  }[];
+}
+
 export interface TokenResponse {
   access_token: string;
   token_type: 'bearer';
@@ -349,6 +692,10 @@ export interface AnalyticsAreaMetric {
   alert_status_counts: Record<'open' | 'acknowledged' | 'resolved' | 'dismissed', number>;
   unresolved_individual_alert_count: number;
   safety_case_count: number;
+  highest_observation_risk_score: number | null;
+  highest_observation_risk_band: 'Low' | 'Moderate' | 'High' | 'Critical' | null;
+  highest_observation_risk_provisional: boolean;
+  highest_risk_observation_ids: string[];
 }
 
 export interface SafetyAnalyticsResponse {
@@ -372,6 +719,8 @@ export interface SafetyAnalyticsResponse {
   alert_status_counts: Record<'open' | 'acknowledged' | 'resolved' | 'dismissed', number>;
   all_unresolved_alert_count: number;
   safety_case_count: number;
+  zone_risk_summary_version: string;
+  zone_risk_summary_methodology: string;
   scope: { start: string | null; end: string | null; interval: '[start,end)' };
   metric_units: Record<string, string>;
   zone_identifier_source: string;
@@ -582,4 +931,45 @@ export interface SafetyReportFilters {
   scope: 'all' | 'selected';
   workAreas: string[];
   includeUnassigned: boolean;
+}
+
+export interface ComplianceOutcomeCounts { COMPLIANT: number; NON_COMPLIANT: number; UNCERTAIN: number }
+export interface ComplianceResultCounts {
+  total: number; verified_applicable: number; unknown_applicability: number;
+  not_applicable: number; unavailable: number; with_review_history: number; unresolved: number;
+}
+export interface ComplianceAnalytics {
+  performance?: import('../utils/complianceStatistics').ComplianceStatistics | null;
+  catalogue_statuses?: Record<string, number> | null;
+  schema_version: 'compliance-analytics-v1';
+  scope: { work_area: string | null; start: string | null; end: string | null; timestamp_basis: string; interval: string; evaluation_selection: string; outcome_unit: string };
+  observations: { total: number; evaluated: number; not_checked: number; supported_evaluated: number; legacy_only: number; unavailable: number };
+  evaluations: { latest: number; with_review_history: number; with_unresolved_supported_results: number };
+  supported_results: ComplianceResultCounts & { unsupported: number };
+  applicable_outcomes: ComplianceOutcomeCounts;
+  supported_outcomes: ComplianceOutcomeCounts;
+  rules: Record<string, ComplianceResultCounts & ComplianceOutcomeCounts>;
+  compliance_rate: number | null;
+  compliance_rate_numerator: number;
+  compliance_rate_denominator: number;
+}
+export interface ComplianceAnalyticsFilters { work_area?: string; start?: string; end?: string }
+
+export interface InsuranceAnalyticsFilters { work_area?: string; start?: string; end?: string }
+export interface InsuranceAnalytics {
+  schema_version: 'insurance-analytics-v1';
+  scope: { work_area: string | null; start: string | null; end: string | null; timestamp_basis: 'insurance_incident_drafts.created_at'; interval: string; ownership: 'all_permitted_incidents' | 'owned_incidents'; latest_assessment: string; latest_review: string; financial_unit: string };
+  incidents: { total: number; with_assessment: number; without_assessment: number; with_any_review_history: number; with_latest_review_history: number; with_incomplete_or_unavailable_latest: number };
+  assessments: { historical_versions: number; latest: number; unsupported_report: number; unavailable_report: number; saved_review_required: number; saved_review_not_required: number; saved_review_requirement_unavailable: number };
+  severity: Record<'none_reported' | 'minor' | 'moderate' | 'serious' | 'fatal' | 'unknown' | 'unavailable', number>;
+  severity_evidence_status: Record<'verified' | 'reported_unverified' | 'conflicting' | 'unknown' | 'unavailable', number>;
+  reviews: { reviewed: number; more_information_required: number; unreviewed: number; unavailable: number; latest_assessment_review_records: number };
+  financial: Record<'complete' | 'partial' | 'missing' | 'unavailable', number>;
+  currencies: InsuranceCurrencyAggregate[];
+}
+export interface InsuranceCurrencyAggregate {
+  currency: string; basis: 'recorded' | 'hypothetical' | null; assessed_incidents: number;
+  complete: number; partial: number; missing: number;
+  subtotal_contributors: number; known_component_subtotal: string | null;
+  complete_exposure_contributors: number; complete_exposure_total: string | null;
 }

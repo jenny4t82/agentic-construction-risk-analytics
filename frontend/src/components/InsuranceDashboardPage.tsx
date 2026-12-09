@@ -5,10 +5,15 @@ import { InsuranceIncidentWorkspace } from './InsuranceIncidentWorkspace';
 import { ConstructionEmpty, ConstructionIllustration } from './ConstructionIllustration';
 import { InsuranceKpi } from './InsuranceKpi';
 import { InsuranceAnalyticsChart } from './InsuranceAnalyticsChart';
+import { InsuranceSummaryStrip } from './InsuranceSummaryStrip';
+import { PageTabs } from './PageTabs';
 import type { ChartDatum, LedgerTone } from '../utils/ledger/tones';
 import { canReviewAgents, createRequestGate } from '../utils/overview';
 import { displayAmount, evidenceLabels, financeLabels, insuranceAnalyticsError, reviewLabels, severityLabels } from '../utils/insuranceDashboard';
 const subscribe = (notify: () => void) => { window.addEventListener('hashchange',notify); return () => window.removeEventListener('hashchange',notify); };
+type InsuranceTab = 'incidents' | 'analytics';
+/** Waits for the newly selected tab panel to be visible, then scrolls to and focuses the target. */
+function focusAfterTabChange(id: string) { requestAnimationFrame(() => { const element = document.getElementById(id); element?.scrollIntoView({ block: 'start' }); element?.focus(); }); }
 export function InsuranceDashboardPage({ user }: { user: AuthUser }) {
   const location = useSyncExternalStore(subscribe, () => window.location.hash, () => '');
   if (!canReviewAgents(user.role)) return <p role="alert" className="panel p-6">Insurance Dashboard requires Safety Officer or Administrator access.</p>;
@@ -17,12 +22,14 @@ export function InsuranceDashboardPage({ user }: { user: AuthUser }) {
   return <AuthorizedInsuranceDashboard key={user.user_id} user={user} />;
 }
 function AuthorizedInsuranceDashboard({ user }: { user: AuthUser }) {
-  const [filters] = useState<InsuranceAnalyticsFilters>({});
+  const [filters, setFilters] = useState<InsuranceAnalyticsFilters>({});
   const [refresh,setRefresh] = useState(0);
   const [data,setData] = useState<InsuranceAnalytics | null>(null);
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState<string | null>(null);
   const [gate] = useState(createRequestGate);
+  const [tab,setTab] = useState<InsuranceTab>('incidents');
+  const openIncidents = () => { setTab('incidents'); focusAfterTabChange('insurance-operations'); };
   const reload = () => { gate.invalidate(); setData(null); setLoading(true); setRefresh(value => value+1); };
   useEffect(() => {
     const generation = gate.next();
@@ -38,15 +45,18 @@ function AuthorizedInsuranceDashboard({ user }: { user: AuthUser }) {
     return () => gate.invalidate();
   },[filters,refresh,gate]);
   return <div className="insurance-page mx-auto max-w-7xl space-y-6">
-    <header className="insurance-heading"><div><p className="page-kicker text-teal-700">Insurance Agent / Incident intelligence</p><h2 className="page-title">Insurance Dashboard</h2><p className="text-sm text-slate-600">{user.role === "admin" ? "All permitted incidents" : "Your owned incidents"}</p><p className="page-description text-slate-600">Accessible incidents and their latest saved assessments. Injury statements, financial input coverage and human review remain distinct. No claim, payout, coverage or liability decision is made.</p><button type="button" className="button-secondary mt-3" onClick={() => document.getElementById('insurance-operations')?.focus()}>Jump to incident workspace</button></div><ConstructionIllustration motif="report"/></header>
-    <section id="insurance-operations" tabIndex={-1} className="space-y-4 border-t border-slate-300 pt-6" aria-labelledby="insurance-operations-title"><h2 id="insurance-operations-title" className="text-xl font-bold">Insurance Incident Workspace</h2><p className="text-sm text-slate-600">Create or reopen incidents, edit drafts, save assessments and record reviews. Analytics refreshes after confirmed operations.</p><InsuranceIncidentWorkspace user={user} onSaved={reload} /></section>
-      {loading && <p role="status" className="panel p-5 text-sm text-slate-600">Loading Insurance analytics…</p>}
-      {error && <div role="alert" className="panel p-5 text-sm text-rose-800">{error} <button type="button" className="button-secondary" onClick={reload}>Retry analytics</button></div>}
-    <details className="space-y-5" aria-label="Insurance analytics" aria-busy={loading}>
-      <summary className="cursor-pointer py-3 font-bold">Portfolio analytics and saved financial summaries</summary>
-      {data && <InsuranceAnalyticsPanels data={data} />}
-    </details>
-
+    <header className="insurance-heading"><div><p className="page-kicker text-teal-700">Insurance Agent / Incident intelligence</p><h2 className="page-title">Insurance Dashboard</h2><p className="text-sm text-slate-600">{user.role === "admin" ? "All permitted incidents" : "Your owned incidents"}</p><p className="page-description text-slate-600">Accessible incidents and their latest saved assessments. Injury statements, financial input coverage and human review remain distinct. No claim, payout, coverage or liability decision is made.</p><button type="button" className="button-secondary mt-3" onClick={openIncidents}>Jump to incident workspace</button></div><ConstructionIllustration motif="report"/></header>
+    <section className="panel flex flex-wrap items-end gap-3 p-4" aria-label="Insurance portfolio filters"><label className="text-sm font-semibold">Work area<input className="auth-input mt-1 min-w-48" value={filters.work_area ?? ''} onChange={event => setFilters(current => ({ ...current, work_area: event.target.value || undefined }))} placeholder="All work areas" /></label><label className="text-sm font-semibold">From<input className="auth-input mt-1" type="date" value={filters.start?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, start: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><label className="text-sm font-semibold">To (exclusive)<input className="auth-input mt-1" type="date" value={filters.end?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, end: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><label className="text-sm font-semibold">Latest assessment review<select className="auth-input mt-1" value={filters.review_status ?? 'all'} onChange={event => setFilters(current => ({ ...current, review_status: event.target.value as InsuranceAnalyticsFilters['review_status'] }))}><option value="all">All review states</option><option value="reviewed">Reviewed</option><option value="more_information_required">More information required</option><option value="unreviewed">Unreviewed</option><option value="unassessed">No saved assessment</option><option value="unavailable">Unavailable review status</option></select></label><button type="button" className="button-secondary" onClick={() => setFilters({})}>Clear filters</button><span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">Synthetic records are labeled DEMO DATA</span></section>
+    <InsuranceSummaryStrip data={data} loading={loading} error={error} />
+    <PageTabs selectedId={tab} onSelectedIdChange={id => setTab(id as InsuranceTab)} tabs={[
+      { id: 'incidents', label: 'Incidents', content: <section id="insurance-operations" tabIndex={-1} className="space-y-4" aria-labelledby="insurance-operations-title"><h2 id="insurance-operations-title" className="text-xl font-bold">Insurance Incident Workspace</h2><p className="text-sm text-slate-600">Create or reopen incidents, edit drafts, save assessments and record reviews. Analytics refreshes after confirmed operations.</p><InsuranceIncidentWorkspace user={user} onSaved={reload} /></section> },
+      { id: 'analytics', label: 'Analytics', content: <section className="space-y-5" aria-label="Insurance analytics" aria-busy={loading}>
+        {loading && <p role="status" className="panel p-5 text-sm text-slate-600">Loading Insurance analytics...</p>}
+        {error && <div role="alert" className="panel p-5 text-sm text-rose-800">{error} <button type="button" className="button-secondary" onClick={reload}>Retry analytics</button></div>}
+        {data && <InsuranceAnalyticsPanels data={data} />}
+        <section className="panel ins-reports-link p-5" aria-labelledby="insurance-reports-link-title"><div><h3 id="insurance-reports-link-title" className="font-bold">Saved assessment reports</h3><p className="mt-1 text-sm text-slate-600">Saved assessments are immutable versions. To view one, open its incident in the Incidents tab, then choose Open saved report for the version you need. Reviews are added as separate records and never change a saved assessment.</p></div><button type="button" className="button-secondary" onClick={openIncidents}>Go to incidents</button></section>
+      </section> },
+    ]} />
   </div>;
 }
 export function InsuranceAnalyticsPanels({ data }: { data: InsuranceAnalytics }) {
@@ -64,7 +74,7 @@ export function InsuranceAnalyticsPanels({ data }: { data: InsuranceAnalytics })
       { key:'unassessed',label:'Without saved assessment',value:data.incidents.without_assessment,tone:'pending',tooltip:`${data.incidents.without_assessment} incident records have no saved assessment; not zero severity.` },
     ]}/><CountBars title="Latest-assessment review status" labels={reviewLabels} counts={data.reviews} denominator={latest} description="Only review actions on each incident's latest assessment determine these states. A review on an older assessment does not review a newer version." scope={insuranceScopeText(data)} donut/></div>
     <section className="panel p-5" aria-labelledby="insurance-assessment-coverage"><h3 id="insurance-assessment-coverage" className="font-bold">Saved assessment coverage</h3><dl className="mt-3 grid gap-4 sm:grid-cols-2"><Value label="Latest saved assessments" value={latest} /><Value label="Saved assessment versions (including latest)" value={data.assessments.historical_versions} /><Value label="Unsupported latest report snapshots" value={data.assessments.unsupported_report} /><Value label="Unavailable latest report snapshots" value={data.assessments.unavailable_report} /></dl><p className="mt-3 text-xs text-slate-600">Current charts count at most one latest saved assessment per incident. Historical versions are not additional incidents.</p></section>
-    <div className="grid gap-5 lg:grid-cols-2"><CountBars title="Saved injury severity" labels={severityLabels} counts={data.severity} denominator={latest} description="Saved injury-severity information, not Safety Agent risk bands. None reported does not establish safety. Unassessed incidents are excluded." /><CountBars title="Severity evidence status" labels={evidenceLabels} counts={data.severity_evidence_status} denominator={latest} description="Saved evidence attribution and uncertainty. Reported-unverified information is not independently verified; unknown differs from unavailable." /></div>
+    <div className="grid gap-5 lg:grid-cols-2"><CountBars title="Saved injury severity" labels={severityLabels} counts={data.severity} denominator={latest} description="Saved injury-severity information, not Safety Agent risk bands. None reported does not establish safety. Unassessed incidents are excluded." donut /><CountBars title="Severity evidence status" labels={evidenceLabels} counts={data.severity_evidence_status} denominator={latest} description="Saved evidence attribution and uncertainty. Reported-unverified information is not independently verified; unknown differs from unavailable." /></div>
     <section className="panel p-5" aria-labelledby="insurance-review-title"><h3 id="insurance-review-title" className="font-bold">Human-review activity and frozen requirements</h3><div className="mt-4 grid gap-5 lg:grid-cols-2"><div className="insurance-finance-note"><ConstructionIllustration motif="review"/><p className="text-sm">Review history is separate from the frozen assessment. A review on an older assessment does not review a newer version.</p></div><dl className="space-y-3 text-sm"><Value label="Incidents with any review history" value={data.incidents.with_any_review_history} /><Value label="Incidents with latest-assessment review history" value={data.incidents.with_latest_review_history} /><Value label="Review records on latest assessments" value={data.reviews.latest_assessment_review_records} /><Value label="Frozen assessments flagged review required" value={data.assessments.saved_review_required} /><Value label="Frozen assessments not flagged review required" value={data.assessments.saved_review_not_required} /><Value label="Frozen review requirement unavailable" value={data.assessments.saved_review_requirement_unavailable} /></dl></div><p className="mt-4 text-xs leading-5 text-slate-600">Reviewed means a human action was recorded, not claim approval, payout authorization or verified coverage. Review actions do not clear the frozen assessment's original review-required flag.</p></section>
     <CountBars title="Financial input completeness" labels={financeLabels} counts={data.financial} denominator={latest} description="One latest saved assessment per incident. Complete inputs are not independently verified expenses. Missing amounts remain unknown; inconsistent or unsupported blocks are unavailable." />
     <section className="panel overflow-hidden" aria-labelledby="insurance-money-title"><div className="panel-heading"><div><h3 id="insurance-money-title">Saved financial aggregates by currency and basis</h3><p>Known-component subtotals are distinct from complete exposure totals. Recorded and hypothetical figures remain separate. No currency conversion or combined portfolio total.</p></div></div>

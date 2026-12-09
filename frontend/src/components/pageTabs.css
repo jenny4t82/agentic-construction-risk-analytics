@@ -1,0 +1,7 @@
+.page-tabs { min-width: 0; max-width: 100%; }
+.page-tabs-list { display: flex; max-width: 100%; gap: .25rem; overflow-x: auto; border-bottom: 1px solid var(--ss-border, #d7dfd9); scrollbar-width: thin; }
+.page-tabs-tab { min-height: 44px; flex: 0 0 auto; padding: .625rem 1rem; border-bottom: 3px solid transparent; color: var(--ss-muted, #52645a); font-weight: 500; white-space: nowrap; }
+.page-tabs-tab:focus-visible { outline: 3px solid var(--ss-jade, #3c6852); outline-offset: 2px; }
+.page-tabs-tab.is-active { border-bottom-color: var(--ss-jade, #3c6852); color: var(--ss-forest, #27392e); font-weight: 700; }
+.page-tabs-panel { min-width: 0; max-width: 100%; padding-top: 1.25rem; }
+.page-tabs-panel[hidden] { display: none; }

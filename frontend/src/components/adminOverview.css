@@ -14,8 +14,6 @@
 .adm-agent-section { display: grid; gap: .9rem; padding-top: 1rem; border-top: 1px solid var(--ss-border, #d7dfd9); }
 .adm-agent-section:first-of-type { border-top: 0; padding-top: 0; }
 .adm-unavailable { color: var(--ss-muted, #52645a); }
-.adm-not-recorded { padding: 1rem; border: 1px dashed var(--ss-border, #d7dfd9); border-radius: .75rem; background: #fff; }
-.adm-not-recorded ul { margin-top: .5rem; display: grid; gap: .35rem; font-size: .85rem; list-style: disc; padding-left: 1.25rem; }
 @media (max-width: 900px) { .adm-charts { grid-template-columns: 1fr; } }
 /* Feedback control on agent dashboards, and the admin feedback list. */
 .fb-control { border: 1px solid var(--ss-border, #d7dfd9); border-radius: .75rem; background: #fff; max-width: 34rem; }

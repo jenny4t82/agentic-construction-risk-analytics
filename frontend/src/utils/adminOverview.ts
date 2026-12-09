@@ -12,9 +12,9 @@ export interface AdminSources {
   insurance: InsuranceAnalytics | null;
 }
 
-export type AdminAgent = 'Safety Agent' | 'Compliance Agent' | 'Insurance Agent' | 'Reporting Agent';
+export type AdminAgent = 'Safety Agent' | 'Compliance Agent' | 'Insurance Agent';
 export type AdminSourceKey = keyof AdminSources;
-export interface AdminTile { key: string; agent: AdminAgent; source: AdminSourceKey | null; label: string; value: string | null; counts: string; notRecorded?: boolean }
+export interface AdminTile { key: string; agent: AdminAgent; source: AdminSourceKey; label: string; value: string | null; counts: string }
 
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const single = (value: unknown) => { const n = count(value); return n === null ? null : String(n); };
@@ -35,11 +35,10 @@ export function adminTiles(s: AdminSources): AdminTile[] {
     { key: 'awaiting-review', source: 'complianceOverview', agent: 'Compliance Agent', label: 'Results awaiting human review', value: single(s.complianceOverview?.review_pending_result_count), counts: 'Policy results marked for review that have no review yet. Not compliant.' },
     { key: 'assessed-incidents', source: 'insurance', agent: 'Insurance Agent', label: 'Incidents with a saved assessment', value: ofTotal(s.insurance?.incidents?.with_assessment, s.insurance?.incidents?.total), counts: 'Insurance incidents with at least one saved assessment, out of all incidents.' },
     { key: 'assessment-versions', source: 'insurance', agent: 'Insurance Agent', label: 'Saved assessment versions', value: single(s.insurance?.assessments?.historical_versions), counts: 'Every saved assessment version. Saved assessments are never changed.' },
-    { key: 'reports', source: null, agent: 'Reporting Agent', label: 'Reports generated', value: null, notRecorded: true, counts: 'Report runs are not stored anywhere yet.' },
   ];
 }
 
-export const tileValueLabel = (tile: AdminTile) => tile.notRecorded ? 'Not recorded yet' : tile.value ?? 'Not available';
+export const tileValueLabel = (tile: AdminTile) => tile.value ?? 'Not available';
 
 /** Four Compliance statuses, kept separate; N/A is reported beside the chart, not inside it. Null if unavailable. */
 export function complianceStatusChart(analytics: ComplianceAnalytics | null): { data: ChartDatum[]; notApplicable: number | null } | null {
@@ -75,14 +74,6 @@ export function alertStatusChart(zones: SafetyAnalyticsResponse | null): ChartDa
   return rows.map((row, index) => ({ key: row.key, label: row.label, value: values[index]!, tone: row.tone,
     tooltip: `${values[index]} alerts currently ${row.label.toLowerCase()}. Alerts, not Safety Cases or observations.` }));
 }
-
-/** Items the system does not store yet. Shown as text, never as numbers. */
-export const notRecordedItems = [
-  { key: 'agent-runs', label: 'Agent runs, durations and errors', reason: 'An agent run table exists but nothing writes to it yet.' },
-  { key: 'reports', label: 'Reports generated', reason: 'Report previews and downloads are not logged.' },
-  { key: 'users', label: 'Users and logins', reason: 'There is no user list or login history endpoint.' },
-  { key: 'trends', label: 'Trends over time', reason: 'No endpoint returns a dated series for these totals.' },
-] as const;
 
 /** Admins start on the Admin overview; every other role keeps its saved landing page. An explicit page in the URL still wins. */
 export function landingPage(role: string, preferred: AppSection): AppPage {

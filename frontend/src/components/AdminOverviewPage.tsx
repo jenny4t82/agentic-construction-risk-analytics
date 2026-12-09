@@ -1,14 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { fetchComplianceAnalytics, fetchComplianceOverview, fetchInsuranceAnalytics, fetchSafetyCases, fetchZoneAnalytics, queryObservations } from '../api/client';
 import type { ChartDatum } from '../utils/ledger/tones';
-import { adminTiles, alertStatusChart, complianceStatusChart, findingRiskChart, notRecordedItems, observationBandChart, tileValueLabel, workAreaFindingChart, type AdminAgent, type AdminSourceKey, type AdminSources } from '../utils/adminOverview';
+import { adminTiles, alertStatusChart, complianceStatusChart, findingRiskChart, observationBandChart, tileValueLabel, workAreaFindingChart, type AdminAgent, type AdminSourceKey, type AdminSources } from '../utils/adminOverview';
 import { ComplianceAnalyticsPanels, ComplianceDetailedStatistics } from './ComplianceDashboardPage';
 import { ComplianceRuleChart } from './ComplianceRuleChart';
 import { InsuranceAnalyticsPanels } from './InsuranceDashboardPage';
 import { ChartFrame, DonutChart, HBarChart, StackedBar } from './ledger';
 
 const emptySources: AdminSources = { observations: null, cases: null, zones: null, complianceAnalytics: null, complianceOverview: null, insurance: null };
-const agents: AdminAgent[] = ['Safety Agent', 'Compliance Agent', 'Insurance Agent', 'Reporting Agent'];
+const agents: AdminAgent[] = ['Safety Agent', 'Compliance Agent', 'Insurance Agent'];
 
 /**
  * The six read-only requests this page makes on load (the feedback panel adds one more: 7 in total).
@@ -104,7 +104,6 @@ export function AdminOverviewView({ sources, loading, feedback }: { sources: Adm
         <p className="adm-note">Money figures are hypothetical saved estimates, not payouts. Each currency is shown separately and never added together.</p>
         <InsuranceAnalyticsPanels data={sources.insurance} />
       </div>,
-    'Reporting Agent': <p className="adm-note">Not recorded yet. Report runs are not stored anywhere, so there is nothing to chart.</p>,
   };
 
   return <div className="adm-page space-y-6">
@@ -120,7 +119,7 @@ export function AdminOverviewView({ sources, loading, feedback }: { sources: Adm
         <h3 id={id} className="adm-section-title">{agent}</h3>
         <dl className="adm-tiles">{tiles.filter(tile => tile.agent === agent).map(tile => <div key={tile.key} className="adm-tile">
           <dt>{tile.label}</dt>
-          <dd className={tile.value === null ? 'adm-value is-missing' : 'adm-value'}>{tile.source && isLoading(tile.source) ? 'Loading...' : tileValueLabel(tile)}</dd>
+          <dd className={tile.value === null ? 'adm-value is-missing' : 'adm-value'}>{isLoading(tile.source) ? 'Loading...' : tileValueLabel(tile)}</dd>
           <dd className="adm-counts">{tile.counts}</dd>
         </div>)}</dl>
         {charts[agent]}
@@ -128,11 +127,5 @@ export function AdminOverviewView({ sources, loading, feedback }: { sources: Adm
     })}
 
     {feedback}
-
-    <section className="adm-not-recorded" aria-labelledby="adm-not-recorded-title">
-      <h3 id="adm-not-recorded-title" className="adm-section-title">Not recorded yet</h3>
-      <p className="adm-note">These are not stored by the system today, so no number is shown for them.</p>
-      <ul>{notRecordedItems.map(item => <li key={item.key}><strong>{item.label}:</strong> Not recorded yet. {item.reason}</li>)}</ul>
-    </section>
   </div>;
 }

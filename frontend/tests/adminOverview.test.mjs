@@ -35,10 +35,10 @@ const full = () => ({
 });
 const value = (tiles, key) => tileValueLabel(tiles.find(tile => tile.key === key));
 
-test('missing sources read "Not available", never 0; reports read "Not recorded yet"', () => {
+test('missing sources read "Not available", never 0; there is no Reporting Agent tile', () => {
   const tiles = adminTiles(empty);
-  for (const tile of tiles.filter(item => !item.notRecorded)) assert.equal(tileValueLabel(tile), 'Not available', tile.key);
-  assert.equal(value(tiles, 'reports'), 'Not recorded yet');
+  for (const tile of tiles) assert.equal(tileValueLabel(tile), 'Not available', tile.key);
+  assert.ok(!tiles.some(tile => tile.key === 'reports' || tile.agent === 'Reporting Agent'));
   assert.ok(!tiles.some(tile => tileValueLabel(tile) === '0'));
 });
 
@@ -77,10 +77,12 @@ test('alert chart uses the four alert states only', () => {
   assert.equal(alertStatusChart(null), null);
 });
 
-test('view renders totals, charts and the not-recorded panel without record links', () => {
+test('view renders totals and charts without record links; the "Not recorded yet" panel is absent', () => {
   const html = renderToStaticMarkup(createElement(AdminOverviewView, { sources: richSources(), loading: false }));
-  for (const text of ['Admin overview', 'Observations recorded', 'Safety Cases', 'Open alerts', 'Compliance policy checks by status', 'Alerts by status', 'Not recorded yet', 'Agent runs, durations and errors'])
+  for (const text of ['Admin overview', 'Observations recorded', 'Safety Cases', 'Open alerts', 'Compliance policy checks by status', 'Alerts by status'])
     assert.ok(html.includes(text), `missing ${text}`);
+  assert.ok(!html.includes('adm-not-recorded'));
+  assert.doesNotMatch(html, /Not recorded yet|Agent runs, durations and errors|Users and logins|Trends over time/);
   assert.doesNotMatch(html, /<a\s|<img\s/);
 });
 
@@ -145,11 +147,17 @@ test('Safety charts use real counts, keep Pending apart from Low, and are null w
     assert.equal(chart, null);
 });
 
-test('agent sections render in order: Safety, Compliance, Insurance, Reporting', () => {
+test('agent sections render in order: Safety, Compliance, Insurance; the Reporting Agent section is absent', () => {
   const html = renderToStaticMarkup(createElement(AdminOverviewView, { sources: richSources(), loading: false }));
-  const positions = ['adm-safety-title', 'adm-compliance-title', 'adm-insurance-title', 'adm-reporting-title'].map(id => html.indexOf(`id="${id}"`));
+  const positions = ['adm-safety-title', 'adm-compliance-title', 'adm-insurance-title'].map(id => html.indexOf(`id="${id}"`));
   assert.ok(positions.every(p => p >= 0));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions);
+  assert.ok(!html.includes('adm-reporting-title'));
+  assert.doesNotMatch(html, /Reporting Agent|Report runs are not stored anywhere/);
+  // Nothing follows the three agent sections except the feedback slot: no "Not recorded yet" panel.
+  assert.ok(!html.includes('adm-not-recorded-title'));
+  const sections = [...html.matchAll(/<h3 id="(adm-[a-z-]+-title)"/g)].map(match => match[1]);
+  assert.deepEqual(sections, ['adm-safety-title', 'adm-compliance-title', 'adm-insurance-title']);
   for (const text of ['Observations by risk band', 'Findings by work area', 'Finding risk level distribution', 'Alerts by status'])
     assert.ok(html.includes(text), `missing ${text}`);
 });

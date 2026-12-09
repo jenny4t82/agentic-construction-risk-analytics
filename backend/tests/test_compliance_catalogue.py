@@ -15,6 +15,56 @@ class CatalogueTests(unittest.TestCase):
     setUp = fixtures.CompliancePersistenceTests.setUp
     tearDown = fixtures.CompliancePersistenceTests.tearDown
 
+    def selection(self, *items):
+        return self.client.post('/compliance/work-area-policy-selection', json={'items': list(items)})
+
+    def selection_item(self, rule='C005', **changes):
+        return dict(work_area='North Tower', rule_id=rule, applicability='applicable',
+                    source_reference='Synthetic inspected site policy', expected_assignment_id=None, **changes)
+
+    def test_policy_selection_atomic_retry_verification_and_stale_edits(self):
+        items = [self.selection_item('C005'), self.selection_item('C006')]
+        saved = self.selection(*items)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['total'], 2)
+        self.assertTrue(all(row['verification_state'] == 'unverified' for row in saved.json()['items']))
+        # A committed batch whose response was lost can be retried without new revisions.
+        self.assertEqual(self.selection(*items).json(), saved.json())
+        first = saved.json()['items'][0]
+        verified = self.client.post(f"/compliance/work-area-policies/{first['assignment_id']}/verify").json()
+        replay = self.selection(*items).json()['items'][0]
+        self.assertEqual(replay['assignment_id'], verified['assignment_id'])
+        self.assertEqual(replay['verification_state'], 'verified')
+        changed = {**items[0], 'source_reference': 'Synthetic changed decision', 'expected_assignment_id': first['assignment_id']}
+        self.assertEqual(self.selection(changed).status_code, 409)
+        history = self.client.get(f"/compliance/work-area-policies/{first['assignment_id']}/history").json()['items']
+        self.assertEqual([row['revision'] for row in history], [1, 2])
+
+    def test_policy_selection_failure_does_not_leave_a_partial_batch(self):
+        invalid = self.selection_item('C006', required_components=['unsupported outside C002'])
+        response = self.selection(self.selection_item(), invalid)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.client.get('/compliance/work-area-policies').json()['total'], 0)
+        self.assertEqual(self.selection(self.selection_item(), self.selection_item('C006')).json()['total'], 2)
+
+    def test_policy_selection_validation_permissions_and_work_area_independence(self):
+        item = self.selection_item()
+        self.assertEqual(self.selection(item, item).status_code, 422)
+        self.assertEqual(self.selection({**item, 'applicability': 'unassigned'}).status_code, 422)
+        self.assertEqual(self.selection({**item, 'expected_assignment_id': 999}).status_code, 409)
+        self.assertEqual(self.selection(item, {**self.selection_item('C006'), 'work_area': 'Elsewhere'}).status_code, 422)
+        self.session.add(Observation(observation_id='synthetic-other-area', observed_at=datetime.now(timezone.utc), source='fixture', work_area='South Tower', raw_metadata={}))
+        self.session.flush()
+        north = self.selection(item).json()['items'][0]
+        south = self.selection({**item, 'work_area': 'South Tower', 'applicability': 'not_applicable'}).json()['items'][0]
+        self.assertEqual(north['applicability'], 'applicable')
+        self.assertEqual(south['applicability'], 'not_applicable')
+        self.assertNotEqual(north['assignment_id'], south['assignment_id'])
+        self.current_user = self.admin
+        self.assertEqual(self.selection(item).status_code, 200)
+        self.current_user = fixtures.UserAccount(user_id='synthetic-reader', email='reader@example.test', role='user', password_hash='unused', is_active=True)
+        self.assertEqual(self.selection(item).status_code, 403)
+
     def test_full_catalogue_performance_review_history_and_work_area(self):
         self.assignment('C005')
         self.assignment('C006')

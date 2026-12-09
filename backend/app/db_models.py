@@ -659,3 +659,40 @@ class InsuranceHumanReview(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(),
     )
+
+
+FEEDBACK_CATEGORIES = ("satisfied", "area_to_improve", "not_satisfied", "problem_not_addressed")
+FEEDBACK_TARGETS = (
+    "overview", "safety_agent", "observations", "cases_and_alerts", "work_areas", "recurrence",
+    "compliance", "insurance", "reporting", "profile", "settings", "admin",
+)
+
+
+class UserFeedback(Base):
+    """Append-only user feedback about one agent dashboard or page. No update or delete API exists."""
+
+    __tablename__ = "user_feedback"
+    __table_args__ = (
+        CheckConstraint(
+            "category IN ('satisfied', 'area_to_improve', 'not_satisfied', 'problem_not_addressed')",
+            name="ck_user_feedback_category",
+        ),
+        CheckConstraint(
+            "target IN ('overview', 'safety_agent', 'observations', 'cases_and_alerts', 'work_areas', 'recurrence', 'compliance', 'insurance', 'reporting', 'profile', 'settings', 'admin')",
+            name="ck_user_feedback_target",
+        ),
+        CheckConstraint("comment IS NULL OR length(comment) <= 500", name="ck_user_feedback_comment_length"),
+    )
+
+    feedback_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), Identity(always=True), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="RESTRICT"), nullable=False
+    )
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    target: Mapped[str] = mapped_column(String(32), nullable=False)
+    comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )

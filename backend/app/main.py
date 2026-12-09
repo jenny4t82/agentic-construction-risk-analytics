@@ -64,6 +64,7 @@ from .risk_validation import RiskInputError
 from .reporting import available_work_areas, get_report_pdf_evidence, get_safety_report
 from .report_pdf import render_safety_report_pdf
 from .reporting_api import router as consolidated_reporting_router
+from .feedback_api import router as feedback_router
 from .safety_agent import assess_safety, decide_alert, detect_objects, load_model
 from .safety_graph import run_safety_graph
 from .assessment_context import assessment_state, correct_assessment, find_assessment
@@ -587,6 +588,7 @@ app = FastAPI(
     version="0.1.0",
 )
 app.include_router(consolidated_reporting_router)
+app.include_router(feedback_router)
 
 
 def _alert_response(alert: Alert) -> AlertDetailResponse:
@@ -1876,6 +1878,16 @@ class WorkAreaPolicyAssignmentRequest(BaseModel):
         return cleaned
 
 
+class WorkAreaPolicySelectionItem(WorkAreaPolicyAssignmentRequest):
+    # Required, including explicit null for a previously unassigned policy.
+    expected_assignment_id: Optional[int] = Field(ge=1)
+
+
+class WorkAreaPolicySelectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[WorkAreaPolicySelectionItem] = Field(min_length=1, max_length=12)
+
+
 class ComplianceSaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     idempotency_key: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9._:-]+$")
@@ -2295,6 +2307,43 @@ def configure_work_area_policy(
     except SQLAlchemyError as error:
         logger.error("Failed to configure work-area policy (%s)", type(error).__name__)
         raise HTTPException(status_code=500, detail="Failed to configure work-area policy") from error
+
+
+@app.post("/compliance/work-area-policy-selection")
+def save_work_area_policy_selection(
+    request: WorkAreaPolicySelectionRequest,
+    actor: UserAccount = Depends(require_safety_manager),
+    db: Optional[Session] = Depends(get_db),
+) -> dict[str, Any]:
+    """Atomic selection; identical retries reuse revisions, stale edits conflict.
+
+    No verification is performed here. A savepoint also keeps a failed batch
+    atomic for callers that inject an existing session instead of get_db.
+    """
+    if db is None:
+        raise HTTPException(503, detail="Database is not configured")
+    areas = {_work_area_key(item.work_area) for item in request.items}
+    rules = {item.rule_id for item in request.items}
+    if len(areas) != 1 or len(rules) != len(request.items):
+        raise HTTPException(422, detail="Selection requires one work area and unique policies")
+    try:
+        with db.begin_nested():
+            saved = []
+            for item in request.items:
+                prior = next((row for row in _latest_area_assignments(db, item.work_area)
+                              if row.rule_id == item.rule_id and row.policy_version == POLICY_VERSION), None)
+                identical = prior is not None and (
+                    prior.applicability == item.applicability
+                    and prior.source_reference == item.source_reference
+                    and prior.required_components == item.required_components
+                )
+                if not identical and (prior.assignment_id if prior else None) != item.expected_assignment_id:
+                    raise HTTPException(409, detail="Policy selection changed; reload before editing")
+                payload = WorkAreaPolicyAssignmentRequest(**item.model_dump(exclude={"expected_assignment_id"}))
+                saved.append(configure_work_area_policy(payload, actor, db))
+        return {"items": saved, "total": len(saved)}
+    except SQLAlchemyError as error:
+        raise HTTPException(409, detail="Selection could not be saved; reload before retrying") from error
 
 
 @app.get("/compliance/work-area-policies/{assignment_id}/history", dependencies=[Depends(require_safety_manager)])
@@ -3469,6 +3518,7 @@ def update_insurance_incident_draft(
 def get_insurance_analytics(
     work_area: Optional[str] = None, start: Optional[datetime] = None,
     end: Optional[datetime] = None,
+    review_status: Literal['all', 'reviewed', 'more_information_required', 'unreviewed', 'unassessed', 'unavailable'] = 'all',
     actor: UserAccount = Depends(require_safety_manager),
     db: Optional[Session] = Depends(get_db),
 ):
@@ -3479,7 +3529,7 @@ def get_insurance_analytics(
     if start is not None and end is not None and start >= end:
         raise HTTPException(422, "start must precede end")
     return InsuranceAnalyticsResponse.model_validate(
-        insurance_analytics(db, actor, work_area=work_area, start=start, end=end)
+        insurance_analytics(db, actor, work_area=work_area, start=start, end=end, review_status=review_status)
     )
 
 

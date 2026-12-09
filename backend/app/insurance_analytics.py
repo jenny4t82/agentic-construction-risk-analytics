@@ -91,6 +91,7 @@ class InsuranceAnalyticsScope(BaseModel):
     latest_assessment: str
     latest_review: str
     financial_unit: str
+    review_status: Literal['all', 'reviewed', 'more_information_required', 'unreviewed', 'unassessed', 'unavailable']
 
 
 class InsuranceAnalyticsResponse(BaseModel):
@@ -171,7 +172,8 @@ def _financial_block(value: Any) -> tuple[str, str | None, str, Decimal | None, 
 
 
 def insurance_analytics(db: Session, actor: UserAccount, *, work_area: str | None = None,
-                        start: datetime | None = None, end: datetime | None = None) -> dict[str, Any]:
+                        start: datetime | None = None, end: datetime | None = None,
+                        review_status: Literal['all', 'reviewed', 'more_information_required', 'unreviewed', 'unassessed', 'unavailable'] = 'all') -> dict[str, Any]:
     if actor.role not in ('admin', 'safety_officer'):
         raise PermissionError('Insurance analytics requires an authorized manager')
     scope_query = select(Draft.incident_id).outerjoin(Observation, Observation.observation_id == Draft.observation_id)
@@ -210,6 +212,12 @@ def insurance_analytics(db: Session, actor: UserAccount, *, work_area: str | Non
     financial = FinancialCounts().model_dump()
     currencies: dict[tuple[str, str | None], dict[str, Any]] = {}
     for assessment, versions, review, review_count, has_reviews in db.execute(statement):
+        review_state = 'unassessed' if assessment is None else (
+            review.decision if review and review.decision in ('reviewed', 'more_information_required', 'unreviewed')
+            else 'unavailable' if review else 'unreviewed'
+        )
+        if review_status != 'all' and review_state != review_status:
+            continue
         incidents['total'] += 1
         incidents['with_any_review_history'] += int(bool(has_reviews))
         if assessment is None:
@@ -220,7 +228,6 @@ def insurance_analytics(db: Session, actor: UserAccount, *, work_area: str | Non
         assessments['historical_versions'] += versions
         incidents['with_latest_review_history'] += int(review is not None)
         reviews['latest_assessment_review_records'] += review_count or 0
-        review_state = review.decision if review else 'unreviewed'
         reviews[review_state if review_state in ('reviewed', 'more_information_required', 'unreviewed') else 'unavailable'] += 1
         snapshot = assessment.report_snapshot
         report = snapshot.get('insurance_report') if isinstance(snapshot, dict) else None
@@ -275,6 +282,7 @@ def insurance_analytics(db: Session, actor: UserAccount, *, work_area: str | Non
                    interval='start inclusive, end exclusive', ownership='all_permitted_incidents' if actor.role == 'admin' else 'owned_incidents',
                    latest_assessment='assessment_version DESC, created_at DESC, assessment_id DESC',
                    latest_review='created_at DESC, review_id DESC on latest assessment only',
-                   financial_unit='latest saved assessment per incident; currency AND basis separated'),
+                   financial_unit='latest saved assessment per incident; currency AND basis separated',
+                   review_status=review_status),
         incidents=incidents, assessments=assessments, severity=severity, severity_evidence_status=evidence,
         reviews=reviews, financial=financial, currencies=currency_rows)

@@ -259,6 +259,19 @@ class InsuranceAnalyticsTests(unittest.TestCase):
         self.assertEqual(self.client.get('/insurance/analytics?start=2026-11-25').status_code,422)
         self.assertEqual(self.client.get('/insurance/analytics?start=2026-11-26T00:00:00Z&end=2026-11-25T00:00:00Z').status_code,422)
 
+    def test_latest_review_status_filter_keeps_unassessed_separate(self):
+        self.incident('unassessed-review-filter')
+        self.incident('reviewed-review-filter')
+        saved = self.save('reviewed-review-filter', 'reviewed-filter-assessment')
+        self.review(saved, key='reviewed-filter-review')
+        unassessed = self.analytics(review_status='unassessed')
+        reviewed = self.analytics(review_status='reviewed')
+        self.assertEqual(unassessed['incidents']['total'], 1)
+        self.assertEqual(unassessed['incidents']['without_assessment'], 1)
+        self.assertEqual(reviewed['incidents']['total'], 1)
+        self.assertEqual(reviewed['reviews']['reviewed'], 1)
+        self.assertEqual(self.client.get('/insurance/analytics?review_status=invalid').status_code, 422)
+
     def test_more_than_discovery_page_and_one_read_statement(self):
         for index in range(25):self.incident(f'bulk-{index}')
         self.assertEqual(len(self.client.get('/insurance/incidents?limit=2').json()['items']),2)

@@ -1,17 +1,13 @@
 import { CatalogueEvaluation, catalogueVersion } from './CatalogueEvaluation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ClipboardCheck, LoaderCircle, RotateCw } from 'lucide-react';
+import { RotateCw } from 'lucide-react';
 import {
-  configureWorkAreaPolicy,
   fetchComplianceEvaluation,
   fetchComplianceEvaluations,
   fetchComplianceOverview,
   fetchReportWorkAreas,
   fetchWorkAreaPolicyAssignments,
-  fetchWorkAreaPolicyHistory,
   submitComplianceReview,
-  verifyWorkAreaPolicyAssignment,
-  apiFetch,
 } from '../api/client';
 import type {
   ComplianceEvaluation,
@@ -22,11 +18,13 @@ import type {
 } from '../types';
 import { ObservationEvidenceViewer } from './ObservationEvidenceViewer';
 import { LedgerDrawer } from './ledger';
+import { WorkAreaPolicySelection } from './WorkAreaPolicySelection';
 import { PendingComplianceActions, complianceDraftKey } from '../utils/complianceActions';
 
 interface Props {
   role: string | null;
   policies: CompliancePolicy[];
+  onPolicySaved?: () => void;
 }
 
 const managerRole = (role: string | null) => role === 'safety_officer' || role === 'admin';
@@ -53,9 +51,8 @@ function historicalPolicyField(evaluation: ComplianceEvaluation, ruleId: string,
   return typeof value === 'string' ? value : fallback;
 }
 
-export function ComplianceManagementPanels({ role, policies }: Props) {
+export function ComplianceManagementPanels({ role, policies, onPolicySaved }: Props) {
   const [assignments, setAssignments] = useState<WorkAreaPolicyAssignment[]>([]);
-  const [assignmentHistory, setAssignmentHistory] = useState<Record<number, WorkAreaPolicyAssignment[]>>({});
   const [areas, setAreas] = useState<string[]>([]);
   const [records, setRecords] = useState<ComplianceEvaluationListItem[]>([]);
   const [recordTotal, setRecordTotal] = useState(0);
@@ -69,11 +66,6 @@ export function ComplianceManagementPanels({ role, policies }: Props) {
   const [reviewNote, setReviewNote] = useState('');
   const [reviewEvidence, setReviewEvidence] = useState('');
   const [reviewActions] = useState(() => { try { return new PendingComplianceActions(window.sessionStorage); } catch { return new PendingComplianceActions(); } });
-  const [selectedWorkArea, setSelectedWorkArea] = useState('');
-  const [selectedRule, setSelectedRule] = useState('C001');
-  const [applicability, setApplicability] = useState<'applicable' | 'not_applicable'>('applicable');
-  const [sourceReference, setSourceReference] = useState('');
-  const [componentsText, setComponentsText] = useState('');
   const [busy, setBusy] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
   const requestGeneration = useRef(0);
@@ -106,8 +98,10 @@ export function ComplianceManagementPanels({ role, policies }: Props) {
       setOverview(summary);
       setAreas(workAreas);
       setError(null);
+      return true;
     } catch (reason) {
       if (generation === requestGeneration.current) setError(errorMessage(reason));
+      return false;
     } finally {
       if (generation === requestGeneration.current) setLoadingData(false);
     }
@@ -118,56 +112,6 @@ export function ComplianceManagementPanels({ role, policies }: Props) {
     void Promise.resolve().then(() => active ? reload() : undefined);
     return () => { active = false; cancelRequests(); };
   }, [reload, cancelRequests]);
-
-  const saveAssignment = async () => {
-    setBusy(true); setError(null); setNotice(null);
-    try {
-      const saved = await configureWorkAreaPolicy({
-        work_area: selectedWorkArea,
-        rule_id: selectedRule,
-        applicability,
-        source_reference: sourceReference,
-        required_components: selectedRule === 'C002' && componentsText.trim()
-          ? componentsText.split(',').map((item) => item.trim()).filter(Boolean)
-          : null,
-      });
-      setNotice(saved.verification_state === 'verified'
-        ? 'This identical configuration is already verified; no new revision was created.'
-        : 'Configuration saved as unverified. A Safety Officer or Admin must verify the source before it affects evaluation; self-verification is permitted.');
-      setSourceReference('');
-      await reload();
-    } catch (reason) { setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-
-  const verifyAssignment = async (assignmentId: number) => {
-    setBusy(true); setError(null); setNotice(null);
-    try {
-      await verifyWorkAreaPolicyAssignment(assignmentId);
-      setNotice('A new verified configuration revision was recorded. Earlier revisions remain in history.');
-      await reload();
-    } catch (reason) { setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-
-  const markUnverified = async (id: number) => {
-    setBusy(true); setError(null);
-    try {
-      const response = await apiFetch('/compliance/work-area-policies/' + id + '/unverify', { method: 'POST' });
-      if (!response.ok) throw new Error('Unable to mark applicability unverified. Refresh and retry.');
-      await reload();
-      setNotice('Applicability is unverified in a new revision. Existing evaluations remain unchanged.');
-    } catch (reason) { setError(errorMessage(reason)); }
-    finally { setBusy(false); }
-  };
-
-  const loadAssignmentHistory = async (assignmentId: number) => {
-    setError(null);
-    try {
-      const history = await fetchWorkAreaPolicyHistory(assignmentId);
-      setAssignmentHistory((current) => ({ ...current, [assignmentId]: history.items }));
-    } catch (reason) { setError(errorMessage(reason)); }
-  };
 
   const openRecord = async (record: ComplianceEvaluationListItem) => {
     setBusy(true); setError(null);
@@ -197,6 +141,10 @@ export function ComplianceManagementPanels({ role, policies }: Props) {
   if (!managerRole(role)) return null;
 
   return <div className="space-y-5">
+    <WorkAreaPolicySelection policies={policies} assignments={assignments} areas={areas} loading={loadingData || !!error} onSaved={async () => {
+      if (!await reload()) throw new Error('Server action may have succeeded, but configuration refresh failed. Reload before editing again.');
+      onPolicySaved?.();
+    }} />
     <section className="panel p-5 sm:p-6" aria-labelledby="compliance-overview-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><p className="page-kicker text-teal-700">Persisted records</p><h3 id="compliance-overview-heading" className="text-lg font-bold text-slate-900">Compliance Overview</h3></div>
@@ -213,53 +161,6 @@ export function ComplianceManagementPanels({ role, policies }: Props) {
         <Metric label="Results awaiting review" value={overview.review_pending_result_count} />
       </dl><p className="mt-3 text-xs text-slate-500">{overview.counting_units.result_counts}; review decisions remain separate from automated results.</p></>}
       {!loadingData && !overview && <p className="mt-3 text-sm" role="status">Saved-record totals unavailable; no zero counts have been inferred.</p>}
-    </section>
-
-    <section className="panel p-5 sm:p-6" aria-labelledby="site-policy-heading">
-      <p className="page-kicker text-teal-700">Safety Officer / Admin configuration and verification</p>
-      <h3 id="site-policy-heading" tabIndex={-1} className="text-lg font-bold text-slate-900">Site Policy Configuration</h3>
-      <p className="mt-2 text-sm leading-6 text-slate-600">Assignments reference work-area names already present on saved observations. Configuration starts unverified and cannot affect a checklist until a Safety Officer or Admin verifies a new revision (self-verification permitted). This internal workflow does not validate statutory sources.</p>
-      <div className="mt-4 grid gap-3 md:grid-cols-2">
-        <label className="auth-label">Existing work area
-          <select className="auth-input mt-1" value={selectedWorkArea} onChange={(event) => setSelectedWorkArea(event.target.value)}>
-            <option value="">Select a saved work area</option>{areas.map((area) => <option key={area} value={area}>{area}</option>)}
-          </select>
-        </label>
-        <label className="auth-label">Policy rule
-          <select className="auth-input mt-1" value={selectedRule} onChange={(event) => setSelectedRule(event.target.value)}>
-            {policies.filter(policy => ['C001', 'C003', 'C004'].includes(policy.rule_id)).map((policy) => <option key={policy.rule_id} value={policy.rule_id}>{policy.rule_id} · {policy.name} · supported automatic PPE</option>)}
-            {policies.some(policy => !['C001', 'C003', 'C004'].includes(policy.rule_id)) && <optgroup label="Manual verification policies">{policies.filter(policy => !['C001', 'C003', 'C004'].includes(policy.rule_id)).map(policy => <option key={policy.rule_id} value={policy.rule_id}>{policy.rule_id} · {policy.name} · manual verification</option>)}</optgroup>}
-          </select>
-        </label>
-        <label className="auth-label">Applicability
-          <select className="auth-input mt-1" value={applicability} onChange={(event) => setApplicability(event.target.value as 'applicable' | 'not_applicable')}>
-            <option value="applicable">Requirement applies</option><option value="not_applicable">Requirement does not apply</option>
-          </select>
-        </label>
-        <label className="auth-label">Policy source/reference
-          <input className="auth-input mt-1" value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} placeholder="Project document or policy reference" maxLength={2000} />
-        </label>
-        {selectedRule === 'C002' && <label className="auth-label md:col-span-2">Required PPE kit components (comma-separated)
-          <input className="auth-input mt-1" value={componentsText} onChange={(event) => setComponentsText(event.target.value)} placeholder="Helmet, vest, footwear" />
-          <span className="mt-1 block text-xs font-normal text-slate-500">An explicit list is required for a definitive component-level decision; inspection evidence is still required.</span>
-        </label>}
-      </div>
-      <button className="button-primary mt-4" type="button" onClick={() => void saveAssignment()} disabled={busy || !selectedWorkArea || sourceReference.trim().length < 3}>
-        {busy ? <LoaderCircle size={16} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ClipboardCheck size={16} aria-hidden="true" />} Save unverified assignment
-      </button>
-      {areas.length === 0 && <p className="mt-3 text-sm text-amber-900">No named work areas are available in the loaded observation page. Select or load observations with a work area before configuring a policy.</p>}
-      <div className="mt-5 space-y-3">
-        {assignments.map((item) => <article key={item.assignment_id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h4 className="font-semibold text-slate-900">{item.work_area} · {item.rule_id}</h4><p className="mt-1 text-sm text-slate-600">{item.verification_state !== 'verified' ? 'Unverified applicability' : item.applicability === 'applicable' ? 'Applicable' : 'Not applicable (N/A)'} · {item.verification_state} · revision {item.revision}</p><p className="mt-1 break-all text-xs text-slate-500">Source: {item.source_reference}</p><p className="mt-1 text-xs text-slate-500">Configured by {item.configured_by_user_id} · {new Date(item.configured_at).toLocaleString()}{item.verified_at ? ` · verified by ${item.verified_by_user_id} on ${new Date(item.verified_at).toLocaleString()}` : ''}</p>{item.required_components && <p className="mt-1 text-xs text-slate-600">Components: {item.required_components.join(', ')}</p>}</div>
-            {item.verification_state === 'verified' && <button className="button-secondary" type="button" disabled={busy} onClick={() => void markUnverified(item.assignment_id)}>Mark applicability unverified</button>}
-            {managerRole(role) && item.verification_state === 'unverified' && <button className="button-secondary" type="button" onClick={() => void verifyAssignment(item.assignment_id)} disabled={busy}>Verify new revision</button>}
-          </div>
-          <button className="mt-3 text-sm font-semibold text-teal-800 underline" type="button" onClick={() => void loadAssignmentHistory(item.assignment_id)}>View configuration history</button>
-          {assignmentHistory[item.assignment_id] && <ol className="mt-2 space-y-1 border-l-2 border-slate-200 pl-4 text-xs text-slate-600">{assignmentHistory[item.assignment_id].map((revision) => <li key={revision.assignment_id}>Revision {revision.revision}: {revision.verification_state}, {revision.applicability}, configured {new Date(revision.configured_at).toLocaleString()}{revision.verified_at ? `; verified ${new Date(revision.verified_at).toLocaleString()}` : ''}</li>)}</ol>}
-        </article>)}
-        {assignments.length === 0 && <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No work-area policy assignments have been saved.</p>}
-      </div>
     </section>
 
     <section className="panel p-5 sm:p-6" aria-labelledby="compliance-records-heading">

@@ -290,6 +290,12 @@ export async function verifyWorkAreaPolicyAssignment(assignmentId: number): Prom
   return await parseComplianceJson(await apiFetch(`/compliance/work-area-policies/${assignmentId}/verify`, { method: 'POST' }), 'Unable to verify work-area policy configuration');
 }
 
+export async function saveWorkAreaPolicySelection(items: import('../utils/policySelection').SelectionItem[]): Promise<{ items: WorkAreaPolicyAssignment[]; total: number }> {
+  return await parseComplianceJson(await apiFetch('/compliance/work-area-policy-selection', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }),
+  }), 'Unable to save policy selection; no complete save has been confirmed');
+}
+
 export async function fetchWorkAreaPolicyHistory(assignmentId: number): Promise<{ items: WorkAreaPolicyAssignment[]; total: number }> {
   return await parseComplianceJson(await apiFetch(`/compliance/work-area-policies/${assignmentId}/history`), 'Unable to load policy assignment history');
 }

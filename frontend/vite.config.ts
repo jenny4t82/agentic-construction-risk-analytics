@@ -56,6 +56,15 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
+      '/feedback': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+      // API only: the app's admin page is the hash route #admin, never the /admin path.
+      '/admin': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
     },
   },
 })

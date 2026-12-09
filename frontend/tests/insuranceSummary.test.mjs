@@ -65,12 +65,27 @@ test('failed analytics shows every figure as Not available, not zero', () => {
   assert.equal((html.match(/>Not available</g) ?? []).length, 5);
   assert.doesNotMatch(html, />0</);
 });
-test('page renders Incidents and Analytics tabs; analytics is a tab, not a closed details', () => {
+test('page renders Analytics then Incidents tabs; analytics is a tab, not a closed details', () => {
   const html = renderToStaticMarkup(createElement(InsuranceDashboardPage, { user: { user_id: 'u1', role: 'admin', email: 'a@example.test', display_name: 'A' } }));
   assert.equal((html.match(/role="tab"/g) ?? []).length, 2);
   for (const label of ['>Incidents<', '>Analytics<', 'Incident and assessment summary', 'Saved assessment reports', 'Go to incidents', 'New incident', '01 / Record facts']) assert.ok(html.includes(label), label);
   assert.equal((html.match(/role="tabpanel"[^>]*hidden=""/g) ?? []).length, 1);
+  assert.ok(html.indexOf('>Analytics<') < html.indexOf('>Incidents<'));
   const source = readFileSync(new URL('../src/components/InsuranceDashboardPage.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /<details[^>]*aria-label="Insurance analytics"/);
   assert.match(source, /\.has\('assessment_id'\)\) return <InsuranceIncidentWorkspace user=\{user\} \/>/);
+});
+
+const { insuranceInitialTab } = await import('../src/utils/insuranceDashboard.ts');
+test('Analytics is the default Insurance tab; drawer links open Incidents; New incident stays in the header', () => {
+  const html = renderToStaticMarkup(createElement(InsuranceDashboardPage, { user: { user_id: 'u1', role: 'admin', email: 'a@example.test', display_name: 'A' } }));
+  assert.match(html, /role="tab" aria-selected="true"[^>]*>Analytics</);
+  assert.match(html, /role="tabpanel"(?![^>]*hidden)[^>]*><section[^>]*aria-label="Insurance analytics"/);
+  const header = html.slice(html.indexOf('<header class="insurance-heading"'), html.indexOf('</header>'));
+  assert.match(header, />New incident</);
+  assert.equal(insuranceInitialTab(''), 'analytics');
+  assert.equal(insuranceInitialTab('#incident-review'), 'analytics');
+  for (const hash of ['#incident-review?incident_id=I-1', '#incident-review?observation_id=OBS-1&step=insurance', '#incident-review?new=abc'])
+    assert.equal(insuranceInitialTab(hash), 'incidents', hash);
+  assert.equal(insuranceInitialTab('#compliance?observation_id=OBS-1'), 'analytics');
 });

@@ -4,6 +4,7 @@ import { fetchComplianceEvaluation, submitComplianceReview } from '../api/client
 import { PendingComplianceActions } from '../utils/complianceActions';
 import { complianceStatistics, type StatisticsCheck } from '../utils/complianceStatistics';
 import { ComplianceStatisticsPanel } from './ComplianceStatisticsPanel';
+import { catalogueReviewInput } from '../utils/catalogueReview';
 
 export const catalogueVersion = 'safesite-catalogue-check-v1';
 const labels = { COMPLIANT: 'Compliant', NON_COMPLIANT: 'Non-compliant', UNCERTAIN: 'Needs verification', NOT_CHECKED: 'Not checked' };
@@ -34,13 +35,15 @@ function PolicyReview({ row, evaluation, onUpdated }: { row: ComplianceEvaluatio
   const [error, setError] = useState('');
   const [actions] = useState(() => { try { return new PendingComplianceActions(window.sessionStorage); } catch { return new PendingComplianceActions(); } });
   const snapshot = row.snapshot as unknown as Record<string, unknown>;
+  const definitions = evaluation.event_snapshot?.policy_definitions;
+  const definition = Array.isArray(definitions) ? definitions.find(item => item && typeof item === 'object' && item.rule_id === row.rule_id) as Record<string, unknown> | undefined : undefined;
   const na = row.applicability_state === 'Non-applicable';
   const definitive = status === 'COMPLIANT' || status === 'NON_COMPLIANT';
   const save = async () => {
     if (busy || actions.busy) return;
     setBusy(true); setError('');
-    const payload = { review_kind: 'manual_assessment' as const, compliance_status: status, note: note.trim(), evidence_reference: evidence.trim() || undefined };
     try {
+      const payload = catalogueReviewInput(row, status, note, evidence);
       const updated = await actions.run(`manual:${row.evaluation_result_id}`, payload, async key => {
         await submitComplianceReview(row.evaluation_result_id, { ...payload, idempotency_key: key });
         return fetchComplianceEvaluation(evaluation.evaluation_id);
@@ -52,16 +55,20 @@ function PolicyReview({ row, evaluation, onUpdated }: { row: ComplianceEvaluatio
   return <article className="rounded-xl border border-slate-200 p-4 space-y-2">
     <h4 className="font-bold">{row.rule_id} · {names[Number(row.rule_id.slice(1)) - 1]}</h4>
     <p>Applicability: <strong>{row.applicability_state ?? 'Unverified'}</strong>{na ? ' — N/A' : ''}</p>
-    <p>Compliance status: <strong>{na ? 'N/A — not counted as compliant' : row.compliance_status ?? 'Needs verification'}</strong></p>
+    <p>Effective compliance status: <strong>{na ? 'Not checked — excluded (N/A — not counted as compliant)' : row.compliance_status ?? 'Needs verification'}</strong></p>
     <p className="text-sm">{snapshot.automatic_assessment_supported ? 'Supported automatic evidence; human verification available' : 'Manual verification only — no automatic detector'}</p>
+    <p className="text-sm">Evidence availability: {Array.isArray(snapshot.evidence_references) && snapshot.evidence_references.length ? `${snapshot.evidence_references.length} saved references (expand below)` : 'No saved evidence references; manual inspection may be required'}</p>
+    {row.rule_id === 'C002' && <p className="text-sm">Saved PPE kit components: {Array.isArray(snapshot.required_components) && snapshot.required_components.length ? snapshot.required_components.join(', ') : 'Not configured — cannot confirm kit compliance'}</p>}
+    {definition && <details><summary>Saved policy details</summary><p>{String(definition.requirement ?? '')}</p><p>Evidence expectations: {String(definition.evidence_expectations ?? '')}</p></details>}
     <details><summary>Original saved assessment and evidence</summary><p className="text-sm">Original status: {String(snapshot.original_status ?? 'Unavailable')} · Original automated outcome: {snapshot.automatic_assessment_supported ? String(snapshot.outcome) : 'Not automatically assessed'}</p><p className="text-sm">{String(snapshot.reason ?? '')}</p><ul className="text-xs">{(snapshot.evidence_references as Record<string, unknown>[] ?? []).map((ref, i) => <li key={i}>{String(ref.kind)}: {String(ref.source_reference ?? ref.reference ?? ref.detected_hazard_id ?? 'Saved observation evidence')}</li>)}</ul></details>
     {row.review_history.length > 0 && <details><summary>Append-only review history ({row.review_history.length})</summary><ol>{row.review_history.map(review => <li key={review.review_id} className="text-sm border-t py-2">{review.compliance_status ? labels[review.compliance_status] : review.inspection_result ?? review.decision} · Reviewer {review.reviewer_user_id} · {new Date(review.created_at).toLocaleString()}<p>{review.note}</p><p>Evidence: {review.evidence_reference ?? 'Not supplied'}</p></li>)}</ol></details>}
     {!na && <details><summary>Record manual verification</summary><form className="grid gap-3 mt-3" onSubmit={e => { e.preventDefault(); void save(); }}>
       <p className="text-xs">Definitive outcomes require verified applicability and supporting evidence. Configure applicability, then save a new evaluation if the saved policy context is unverified. Reviewer and timestamp are recorded by the server.</p>
       <label className="auth-label">Compliance outcome<select className="auth-input" value={status} onChange={e => setStatus(e.target.value as keyof typeof labels)}>{Object.entries(labels).map(([key, label]) => <option key={key} value={key} disabled={(key === 'COMPLIANT' || key === 'NON_COMPLIANT') && row.applicability_state !== 'Applicable'}>{label}</option>)}</select></label>
       <label className="auth-label">Verification notes<textarea required minLength={3} maxLength={4000} className="auth-input" value={note} onChange={e => setNote(e.target.value)} /></label>
-      <label className="auth-label">Supporting evidence reference {definitive ? '(required)' : '(optional)'}<input required={definitive} maxLength={2000} className="auth-input" value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
-      <button className="button-primary justify-self-start" disabled={busy || actions.busy || note.trim().length < 3 || (definitive && !evidence.trim())}>Save manual verification</button>
+      <p className="text-xs">An automatic result can be corrected only with a positive inspection record and evidence. Original results remain unchanged.</p>
+      <label className="auth-label">Supporting evidence reference {definitive || (snapshot.automatic_assessment_supported && status !== 'NOT_CHECKED') ? '(required)' : '(optional)'}<input required={definitive || (!!snapshot.automatic_assessment_supported && status !== 'NOT_CHECKED')} maxLength={2000} className="auth-input" value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
+      <button className="button-primary justify-self-start" disabled={busy || actions.busy || note.trim().length < 3 || ((definitive || (!!snapshot.automatic_assessment_supported && status !== 'NOT_CHECKED')) && !evidence.trim()) || (row.rule_id === 'C002' && status === 'COMPLIANT' && (!Array.isArray(snapshot.required_components) || !snapshot.required_components.length))}>Save manual verification</button>
       {error && <p role="alert">{error}</p>}
     </form></details>}
   </article>;

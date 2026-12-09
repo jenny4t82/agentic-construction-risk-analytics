@@ -20,12 +20,23 @@ registerHooks({
 });
 const {createElement}=await import('react');
 const {renderToStaticMarkup}=await import('react-dom/server');
-const {ComplianceAnalyticsPanels,ComplianceDashboardPage}=await import('../src/components/ComplianceDashboardPage.tsx');
+const {ComplianceAnalyticsPanels,ComplianceDashboardPage,ComplianceDetailedStatistics}=await import('../src/components/ComplianceDashboardPage.tsx');
 const {ComplianceManagementPanels,PolicyCatalogue}=await import('../src/components/ComplianceManagementPanels.tsx');
 const {CatalogueEvaluation,CataloguePreview}=await import('../src/components/CatalogueEvaluation.tsx');
+const {WorkAreaPolicySelection}=await import('../src/components/WorkAreaPolicySelection.tsx');
 const {analyticsFilters,rateLabel,rateExclusions,complianceObservationTarget,analyticsError,isComplianceAnalytics}=await import('../src/utils/complianceDashboard.ts');
 const {createRequestGate}=await import('../src/utils/overview.ts');
 const {fetchComplianceAnalytics}=await import('../src/api/client.ts');
+
+test('work-area editor renders twelve canonical selectable policies without implicit verification',()=>{
+ const policies=Array.from({length:12},(_,i)=>({rule_id:`C${String(i+1).padStart(3,'0')}`,name:`Canonical policy ${i+1}`,requirement:`Canonical description ${i+1}`,policy_version:'fixture',automatic_assessment_supported:[0,2,3].includes(i),applicable_conditions:'Recorded applicability conditions',evidence_expectations:'Inspection reference'}));
+ const html=renderToStaticMarkup(createElement(WorkAreaPolicySelection,{policies,assignments:[],areas:['Synthetic North'],loading:false,onSaved:async()=>{}}));
+ for(const policy of policies){assert.ok(html.includes(policy.name));assert.ok(html.includes(policy.requirement));assert.ok(html.includes(`aria-label="${policy.rule_id} applicability"`));}
+ assert.equal((html.match(/Automatic PPE support \+ human review/g)??[]).length,3);
+ assert.equal((html.match(/Manual verification only/g)??[]).length,9);
+ assert.match(html,/Save policy selection/);assert.match(html,/Unassigned \/ unresolved/);assert.match(html,/Not applicable — explicit decision/);
+ assert.doesNotMatch(html,/Verify new revision/);
+});
 
 test('complete saved catalogue renders twelve policies and separate applicability/status without invented detectors',()=>{
  const statuses=['Compliant','Non-compliant','Needs verification','Not checked'];
@@ -62,7 +73,8 @@ const render=data=>renderToStaticMarkup(createElement(ComplianceAnalyticsPanels,
 test('full catalogue performance renders four outcomes, separate applicability and unavailable indicators',async()=>{
  const {complianceStatistics}=await import('../src/utils/complianceStatistics.ts');
  const data=fixture();data.performance=complianceStatistics([[{rule_id:'C005',applicability_state:'Unverified',compliance_status:'Needs verification'}]]);
- const html=render(data);
+ // The statistics boxes now sit in the collapsed "Detailed statistics" disclosure below the charts.
+ const html=render(data)+renderToStaticMarkup(createElement(ComplianceDetailedStatistics,{data}));
  for(const text of ['Compliance outcomes','Not checked','Needs verification','Unverified applicability','Resolved applicable checks','Applicable policies awaiting assessment','Verification coverage','Not available'])assert.ok(html.includes(text));
  assert.doesNotMatch(html,/>0%</);assert.doesNotMatch(html,/three backend outcomes/);
 });

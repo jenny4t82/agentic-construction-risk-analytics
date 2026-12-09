@@ -12,3 +12,29 @@
 .com-records-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 @media (max-width: 1000px) { .com-summary-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .com-summary-tiles { grid-template-columns: 1fr; } }
+/* Shared dashboard filter disclosure and DEMO DATA badge (Compliance and Insurance). */
+.dash-kicker-row { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.dash-demo-badge { display:inline-block; border:1px solid #f59e0b; border-radius:999px; background:#fffbeb; color:#78350f; padding:.1rem .55rem; font-size:.7rem; font-weight:800; letter-spacing:.04em; }
+.dash-filters { border:1px solid #e2e8f0; border-radius:.75rem; background:#fff; }
+.dash-filters-summary { display:flex; align-items:center; gap:.6rem; cursor:pointer; padding:.45rem .8rem; font-size:.875rem; font-weight:700; width:fit-content; }
+.dash-filters-summary:focus-visible { outline:2px solid #0f766e; outline-offset:2px; border-radius:.5rem; }
+.dash-filters-active { border-radius:999px; background:#fef3c7; color:#78350f; border:1px solid #f59e0b; padding:.05rem .5rem; font-size:.75rem; font-weight:800; }
+.dash-filters-none { color:#64748b; font-size:.75rem; font-weight:600; }
+.dash-filters-body { padding:0 .5rem .5rem; }
+.dash-filters-body > .panel { box-shadow:none; }
+/* "Saved policy outcomes" card: rate, one stacked bar, four tiles, N/A outside the bar. */
+.com-outcomes { display: grid; gap: 1rem; }
+.com-outcomes-muted { font-size: .8rem; color: var(--ss-muted, #52645a); }
+.com-outcomes-rate-label { font-weight: 700; font-size: .9rem; }
+.com-outcomes-rate-value { font-size: clamp(2rem, 3.2vw, 2.75rem); font-weight: 800; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.com-outcomes-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin: 0; }
+.com-outcomes-tile { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--ss-border, #d7dfd9); border-radius: .6rem; background: #fff; }
+.com-outcomes-tile dt { display: flex; align-items: center; gap: .45rem; font-weight: 700; font-size: .8rem; }
+.com-outcomes-count { margin: .2rem 0 0; font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.com-outcomes-na { font-size: .8rem; color: var(--ss-muted, #52645a); border-top: 1px dashed var(--ss-border, #d7dfd9); padding-top: .6rem; }
+@media (max-width: 760px) { .com-outcomes-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* "Detailed statistics": collapsed by default below the Compliance charts. */
+.com-details { padding: 0; }
+.com-details-summary { cursor: pointer; padding: .8rem 1.25rem; font-weight: 700; font-size: .9rem; }
+.com-details-summary:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: .5rem; }
+.com-details-body { padding: 0 1.25rem 1.25rem; }

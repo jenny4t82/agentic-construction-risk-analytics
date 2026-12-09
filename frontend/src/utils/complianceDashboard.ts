@@ -24,6 +24,10 @@ export function complianceObservationTarget(hash: string): string | null {
   if (values.length !== 1 || !values[0].trim() || values[0].length > 256 || [...values[0]].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Invalid observation link.');
   return values[0];
 }
+/** Analytics is the default tab; a link to one observation (#compliance?observation_id=...) opens Review. An invalid link also opens Review, where its error is shown. */
+export function complianceInitialTab(hash: string): 'analytics' | 'review' {
+  try { return complianceObservationTarget(hash) === null ? 'analytics' : 'review'; } catch { return 'review'; }
+}
 export function analyticsError(reason: unknown): string {
   const status = reason && typeof reason === 'object' && 'status' in reason ? reason.status : null;
   if (status === 401) return 'Your session expired. Sign in again to view Compliance analytics.';

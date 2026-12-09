@@ -17,6 +17,9 @@ import { ProfilePage } from './components/ProfilePage';
 import { SettingsPage } from './components/SettingsPage';
 import { ComplianceDashboardPage } from './components/ComplianceDashboardPage';
 import { IncidentReviewPage } from './components/IncidentReviewPage';
+import { AdminOverviewPage } from './components/AdminOverviewPage';
+import { landingPage } from './utils/adminOverview';
+import { AdminFeedbackPanel } from './components/AdminFeedbackPanel';
 import { loadUserPreferences, useUserPreferences } from './hooks/useUserPreferences';
 import { isAppPage, type AppPage } from './types/navigation';
 import type { AlertDetailResponse, AssessmentsResponse, AuthUser, ImageAssessmentParams, ObservationDetailResponse } from './types';
@@ -176,6 +179,7 @@ function AuthenticatedWorkspace({ user, section, navigate, onLogout }: { user: A
     {section === 'reports' && <ReportsPage user={user} />}
     {section === 'compliance' && <ComplianceDashboardPage role={user.role} />}
     {section === 'incident-review' && <IncidentReviewPage user={user} />}
+    {section === 'admin' && (user.role === 'admin' ? <AdminOverviewPage feedback={<AdminFeedbackPanel />} /> : <p role="alert" className="panel p-6">Administrator access required.</p>)}
     {section === 'profile' && <ProfilePage user={user} />}
     {section === 'settings' && <SettingsPage preferences={preferences.preferences} storageAvailable={preferences.storageAvailable} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onDefaultLandingPageChange={preferences.setDefaultLandingPage} onReset={preferences.reset} />}
   </AppShell>;
@@ -193,13 +197,13 @@ function AuthenticatedApp() {
       return;
     }
     if (explicitPageFromLocation()) return;
-    const target = loadUserPreferences(user.user_id).preferences.defaultLandingPage;
+    const target = landingPage(user.role, loadUserPreferences(user.user_id).preferences.defaultLandingPage);
     if (window.location.hash !== `#${target}`) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${target}`);
     if (route !== target) setRoute(target);
   }, [isLoading, user, route]);
   if (isLoading) return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Restoring your SafeSite session…</div>;
   if (!user) return route === 'signup' ? <SignupPage onNavigate={(next) => navigate(next)} /> : <LoginPage onNavigate={(next) => navigate(next)} />;
-  const section = explicitPageFromLocation() ?? loadUserPreferences(user.user_id).preferences.defaultLandingPage;
+  const section = explicitPageFromLocation() ?? landingPage(user.role, loadUserPreferences(user.user_id).preferences.defaultLandingPage);
   return <AuthenticatedWorkspace key={user.user_id} user={user} section={section} navigate={navigate} onLogout={() => { logout(); navigate('login'); }} />;
 }
 

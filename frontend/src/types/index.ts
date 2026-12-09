@@ -955,10 +955,10 @@ export interface ComplianceAnalytics {
 }
 export interface ComplianceAnalyticsFilters { work_area?: string; start?: string; end?: string }
 
-export interface InsuranceAnalyticsFilters { work_area?: string; start?: string; end?: string }
+export interface InsuranceAnalyticsFilters { work_area?: string; start?: string; end?: string; review_status?: 'all' | 'reviewed' | 'more_information_required' | 'unreviewed' | 'unassessed' | 'unavailable' }
 export interface InsuranceAnalytics {
   schema_version: 'insurance-analytics-v1';
-  scope: { work_area: string | null; start: string | null; end: string | null; timestamp_basis: 'insurance_incident_drafts.created_at'; interval: string; ownership: 'all_permitted_incidents' | 'owned_incidents'; latest_assessment: string; latest_review: string; financial_unit: string };
+  scope: { work_area: string | null; start: string | null; end: string | null; timestamp_basis: 'insurance_incident_drafts.created_at'; interval: string; ownership: 'all_permitted_incidents' | 'owned_incidents'; latest_assessment: string; latest_review: string; financial_unit: string; review_status: NonNullable<InsuranceAnalyticsFilters['review_status']> };
   incidents: { total: number; with_assessment: number; without_assessment: number; with_any_review_history: number; with_latest_review_history: number; with_incomplete_or_unavailable_latest: number };
   assessments: { historical_versions: number; latest: number; unsupported_report: number; unavailable_report: number; saved_review_required: number; saved_review_not_required: number; saved_review_requirement_unavailable: number };
   severity: Record<'none_reported' | 'minor' | 'moderate' | 'serious' | 'fatal' | 'unknown' | 'unavailable', number>;

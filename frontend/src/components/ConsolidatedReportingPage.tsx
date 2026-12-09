@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { AuthUser, ComplianceEvaluationListItem, InsuranceAssessment } from '../types';
 import type { ConsolidatedReport, ReportSelection } from '../types/reporting';
-import { downloadConsolidatedReport, fetchSafetyCases, fetchSafetyCase, fetchComplianceEvaluations, fetchInsuranceAssessments, fetchObservationDetail, listInsuranceIncidents, previewConsolidatedReport, queryObservations } from '../api/client';
+import { apiFetch, downloadConsolidatedReport, fetchSafetyCases, fetchSafetyCase, fetchComplianceEvaluations, fetchInsuranceAssessments, fetchObservationDetail, listInsuranceIncidents, previewConsolidatedReport, queryObservations } from '../api/client';
 import { canReviewAgents } from '../utils/overview';
 import { formatDateTime } from '../utils/formatters';
 import { reportBlobDownloads, reportingError, reportingRequests } from '../utils/consolidatedReporting';
@@ -14,12 +14,46 @@ const PAGE = 10;
 export function ConsolidatedReportingPage({ user }: { user: AuthUser }) {
   const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.hash.split('?')[1]);
   const [kind, setKind] = useState<Kind>(() => params.get('kind') === 'incident' ? 'incident' : params.get('kind') === 'case' ? 'case' : 'observation');
+  const [mode, setMode] = useState<'source' | 'period'>('source');
   if (!canReviewAgents(user.role)) return <p role="alert" className="panel p-5">Consolidated Reporting requires Safety Officer or Administrator access.</p>;
   return <div className="mx-auto min-w-0 max-w-7xl space-y-5">
     <header className="rounded-2xl bg-[var(--ss-forest-dark)] p-5 text-white sm:p-7"><p className="page-kicker text-teal-200">Reporting Agent / saved sources</p><h2 className="page-title text-white">SafeSite Risk Intelligence - Consolidated Report</h2><p className="page-description text-slate-200">Generate a unified report from saved Safety, Site Risk, Compliance and Insurance information.</p></header>
+    <nav className="flex flex-wrap gap-2" aria-label="Report mode"><button type="button" className={mode === 'source' ? 'button-primary' : 'button-secondary'} aria-pressed={mode === 'source'} onClick={() => setMode('source')}>Saved source report</button><button type="button" className={mode === 'period' ? 'button-primary' : 'button-secondary'} aria-pressed={mode === 'period'} onClick={() => setMode('period')}>Period report</button></nav>
+    {mode === 'period' ? <PeriodReport /> : <>
     <section className="panel p-4 sm:p-5" aria-label="Report source type"><label className="text-sm font-bold" htmlFor="report-source-kind">Report source</label><select id="report-source-kind" className="auth-input max-w-md" value={kind} onChange={e => setKind(e.target.value as Kind)}><option value="observation">Safety Observation</option><option value="case">Safety Case (observation alert group)</option><option value="incident">Insurance Incident</option></select><p className="mt-2 text-xs text-slate-600">Read-only report generation. No assessment, evaluation or report entity is created or overwritten.</p></section>
     <SourceSession key={`${user.user_id}:${user.role}:${kind}`} kind={kind} initialObservation={kind !== 'incident' ? params.get('observation_id') : null} />
+    </>}
   </div>;
+}
+
+function PeriodReport() {
+  const today = new Date().toISOString().slice(0, 10);
+  const [start, setStart] = useState(`${today.slice(0, 8)}01`);
+  const [end, setEnd] = useState(today);
+  const [scope, setScope] = useState<'safety' | 'compliance' | 'insurance' | 'consolidated'>('consolidated');
+  const [report, setReport] = useState<Record<string, any> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const url = (path: string) => `/reports/consolidated/period/${path}?${new URLSearchParams({ start: `${start}T00:00:00Z`, end: `${end}T00:00:00Z`, scope })}`;
+  const preview = async () => { setBusy(true); setError(''); try { const response = await apiFetch(url('preview')); if (!response.ok) throw new Error(`Report preview failed (HTTP ${response.status})`); setReport(await response.json()); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to generate report'); } finally { setBusy(false); } };
+  const download = async () => { setBusy(true); setError(''); try { const response = await apiFetch(url('download')); if (!response.ok) throw new Error(`PDF download failed (HTTP ${response.status})`); const blob = await response.blob(); const href = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = href; anchor.download = 'SafeSite_Period_Report.pdf'; anchor.click(); URL.revokeObjectURL(href); } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to download PDF'); } finally { setBusy(false); } };
+  return <div className="space-y-5"><section className="panel flex flex-wrap items-end gap-3 p-5" aria-label="Period report configuration"><label className="text-sm font-semibold">From<input className="auth-input mt-1" type="date" value={start} onChange={event => setStart(event.target.value)} /></label><label className="text-sm font-semibold">To (exclusive)<input className="auth-input mt-1" type="date" value={end} onChange={event => setEnd(event.target.value)} /></label><label className="text-sm font-semibold">Report type<select className="auth-input mt-1" value={scope} onChange={event => setScope(event.target.value as typeof scope)}><option value="consolidated">Consolidated period report</option><option value="safety">Safety Agent report</option><option value="compliance">Compliance Agent report</option><option value="insurance">Insurance Agent report</option></select></label><button className="button-primary" type="button" disabled={busy || !start || !end || start >= end} onClick={() => void preview()}>{busy ? 'Generating…' : 'Generate report preview'}</button><button className="button-secondary" type="button" disabled={busy || !report} onClick={() => void download()}>Download PDF</button><span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">DEMO DATA is explicitly identified</span></section>{error && <p role="alert" className="panel p-4 text-rose-800">{error}</p>}{report && <section className="panel space-y-4 p-5" aria-label="Period report preview"><div><p className="page-kicker">Generated {new Date(report.generated_at).toLocaleString()}</p><h3 className="text-xl font-bold">Executive summary</h3><p className="text-sm">{report.period.start} through {report.period.end_exclusive} · {report.scope} scope</p></div><p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-semibold text-amber-950">{report.demo_data_notice}</p><div className="grid gap-3 sm:grid-cols-3">{[['Observations', report.safety.observations], ['Safety findings', report.safety.findings], ['Alerts', report.safety.alerts], ['Compliance evaluations', report.compliance.evaluations.latest], ['Compliance rate', report.compliance.compliance_rate == null ? 'N/A' : `${report.compliance.compliance_rate}%`], ['Insurance incidents', report.insurance.incidents.total]].filter(([label]) => report.included_sections.includes(label === 'Observations' || label === 'Safety findings' || label === 'Alerts' ? 'safety' : label === 'Compliance evaluations' || label === 'Compliance rate' ? 'compliance' : 'insurance')).map(([label, value]) => <article key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4"><p className="text-xs font-semibold text-slate-600">{label}</p><p className="mt-1 text-2xl font-bold">{value}</p></article>)}</div><div className="grid gap-4 lg:grid-cols-3">{report.included_sections.map((section: string) => <article key={section} className="min-w-0 rounded-xl border border-slate-200 p-4"><h4 className="font-bold">{section === 'safety' ? 'Safety & Site Risk' : section[0].toUpperCase() + section.slice(1)}</h4><ReportMetrics value={report[section]} /></article>)}</div></section>}</div>;
+}
+
+function ReportMetrics({ value }: { value: unknown }) {
+  const rows: [string, number][] = [];
+  const visit = (node: unknown, prefix = '') => {
+    if (!node || typeof node !== 'object') return;
+    for (const [key, item] of Object.entries(node)) {
+      const label = prefix ? `${prefix} / ${key.replaceAll('_', ' ')}` : key.replaceAll('_', ' ');
+      if (typeof item === 'number' && Number.isFinite(item)) rows.push([label, item]);
+      else if (item && typeof item === 'object') visit(item, label);
+    }
+  };
+  visit(value);
+  const max = Math.max(1, ...rows.map(([, count]) => count));
+  if (!rows.length) return <p className="mt-3 text-sm text-slate-600">No numeric aggregates are available in this report period.</p>;
+  return <ul className="mt-4 space-y-3">{rows.slice(0, 10).map(([label, count]) => <li key={label}><div className="mb-1 flex justify-between gap-2 text-xs"><span className="capitalize">{label}</span><strong className="tabular-nums">{count.toLocaleString()}</strong></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{ width: `${Math.max(count ? 4 : 0, count / max * 100)}%` }} /></div></li>)}</ul>;
 }
 
 function SourceSession({ kind, initialObservation }: { kind: Kind; initialObservation: string | null }) {

@@ -9,10 +9,12 @@ import { ComplianceBatchPanel } from './ComplianceBatchPanel';
 import { ComplianceStatisticsPanel } from './ComplianceStatisticsPanel';
 import { ComplianceManagementPanels, PolicyCatalogue } from './ComplianceManagementPanels';
 import { ComplianceSummaryStrip } from './ComplianceSummaryStrip';
+import { CompliancePolicyOutcomes } from './CompliancePolicyOutcomes';
 import { ComplianceRuleChart } from './ComplianceRuleChart';
 import { PageTabs } from './PageTabs';
+import { DashboardFilterDisclosure, DemoDataBadge } from './DashboardFilterDisclosure';
 import { canReviewAgents, createRequestGate } from '../utils/overview';
-import { analyticsError, rateExclusions, rateLabel, ruleLabels } from '../utils/complianceDashboard';
+import { analyticsError, complianceInitialTab, rateExclusions, rateLabel, ruleLabels } from '../utils/complianceDashboard';
 
 const outcomes = ['COMPLIANT', 'NON_COMPLIANT', 'UNCERTAIN'] as const;
 const tones = { COMPLIANT: 'low', NON_COMPLIANT: 'critical', UNCERTAIN: 'uncertain' } as const;
@@ -35,7 +37,7 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
   const [error, setError] = useState<string | null>(null);
   const [policies, setPolicies] = useState<CompliancePolicy[] | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
-  const [tab, setTab] = useState<ComplianceTab>('review');
+  const [tab, setTab] = useState<ComplianceTab>(() => complianceInitialTab(typeof window === 'undefined' ? '' : window.location.hash));
   const [gate] = useState(createRequestGate);
   const reload = () => setRevision(value => value + 1);
   useEffect(() => {
@@ -52,6 +54,12 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
     return () => gate.invalidate();
   }, [filters, revision, gate]);
   useEffect(() => { let active = true; void fetchCompliancePolicies().then(value => { if (active) { setPolicies(value); setPolicyError(null); } }).catch(reason => { if (active) setPolicyError(analyticsError(reason)); }); return () => { active = false; }; }, [revision]);
+  // A link to one observation opens Review, also when the link changes while this page is open.
+  useEffect(() => {
+    const onHash = () => { if (complianceInitialTab(window.location.hash) === 'review') setTab('review'); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const openWorkspace = () => { setTab('review'); focusAfterTabChange(() => document.getElementById('compliance-operations')); };
   const openRecords = () => {
     setTab('records');
@@ -67,9 +75,10 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
   const analyticsTab = <section aria-label="Compliance analytics" aria-busy={loading} className="space-y-5">
     {loading && <p role="status" className="panel p-5">Loading Compliance analytics...</p>}
     {error && <p role="alert" className="panel p-5">{error} <button type="button" className="button-secondary" onClick={reload}>Retry</button></p>}
-    {data?.catalogue_statuses && <section className="panel p-5"><h3 className="font-bold">Saved policy outcomes</h3><p className="text-sm">Policy checks, not observations. Historical formats remain separate. N/A and unchecked checks are not compliant.</p><dl className="grid gap-3 sm:grid-cols-3">{Object.entries(data.catalogue_statuses).map(([key, count]) => <div key={key}><dt>{({ COMPLIANT: 'Compliant', NON_COMPLIANT: 'Non-compliant', UNCERTAIN: 'Needs verification', NOT_CHECKED: 'Not checked', NOT_APPLICABLE: 'N/A' } as Record<string, string>)[key] ?? key}</dt><dd>{count}</dd></div>)}</dl></section>}
+    {data && <CompliancePolicyOutcomes data={data} />}
     {data && <ComplianceAnalyticsPanels data={data} />}
     {data?.performance && <ComplianceRuleChart data={data} />}
+    {data && <ComplianceDetailedStatistics data={data} />}
     <section className="panel com-records-link p-5" aria-labelledby="compliance-records-link-title">
       <div><h3 id="compliance-records-link-title" className="font-bold">Records</h3><p className="mt-1 text-sm">The saved records table lists every saved Compliance evaluation, one row per immutable snapshot. Search it by observation ID or filter it by evaluation state, then open a row to see evidence, original and reviewed outcomes, and to record a human review. It is not filtered by the work area and dates above.</p></div>
       <button type="button" className="button-secondary" onClick={openRecords}>Open saved records</button>
@@ -83,12 +92,12 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
   </div>;
 
   return <div className="com-01 mx-auto max-w-7xl space-y-6">
-    <header className="com-01-heading"><div><p className="page-kicker">Compliance Agent</p><h2 className="page-title">Compliance intelligence</h2><p className="page-description">Review all twelve policies, confirm work-area requirements and track human inspections.</p></div><a href="#compliance-operations" className="button-secondary" onClick={event => { event.preventDefault(); openWorkspace(); }}>Open evaluation workspace</a></header>
-    <section className="panel flex flex-wrap items-end gap-3 p-4" aria-label="Compliance reporting filters"><label className="text-sm font-semibold">Work area<input className="auth-input mt-1 min-w-48" value={filters.work_area ?? ''} onChange={event => setFilters(current => ({ ...current, work_area: event.target.value || undefined }))} placeholder="All work areas" /></label><label className="text-sm font-semibold">From<input className="auth-input mt-1" type="date" value={filters.start?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, start: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><label className="text-sm font-semibold">To (exclusive)<input className="auth-input mt-1" type="date" value={filters.end?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, end: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><button type="button" className="button-secondary" onClick={() => setFilters({})}>Clear filters</button><span className="ml-auto rounded-full bg-amber-50 px-3 py-1 text-xs font-bold text-amber-900">Synthetic records are labeled DEMO DATA</span></section>
+    <header className="com-01-heading"><div><div className="dash-kicker-row"><p className="page-kicker">Compliance Agent</p><DemoDataBadge /></div><h2 className="page-title">Compliance intelligence</h2><p className="page-description">The pilot monitors four PPE policies (C001 to C004): confirm work-area requirements and track human inspections.</p></div><a href="#compliance-operations" className="button-secondary" onClick={event => { event.preventDefault(); openWorkspace(); }}>Open evaluation workspace</a></header>
+    <DashboardFilterDisclosure label="Compliance reporting filters" activeCount={[filters.work_area, filters.start, filters.end].filter(value => value !== undefined).length}><section className="panel flex flex-wrap items-end gap-3 p-4" aria-label="Compliance reporting filters"><label className="text-sm font-semibold">Work area<input className="auth-input mt-1 min-w-48" value={filters.work_area ?? ''} onChange={event => setFilters(current => ({ ...current, work_area: event.target.value || undefined }))} placeholder="All work areas" /></label><label className="text-sm font-semibold">From<input className="auth-input mt-1" type="date" value={filters.start?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, start: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><label className="text-sm font-semibold">To (exclusive)<input className="auth-input mt-1" type="date" value={filters.end?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, end: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><button type="button" className="button-secondary" onClick={() => setFilters({})}>Clear filters</button></section></DashboardFilterDisclosure>
     <ComplianceSummaryStrip data={data} loading={loading} error={error} />
     <PageTabs selectedId={tab} onSelectedIdChange={id => setTab(id as ComplianceTab)} tabs={[
-      { id: 'review', label: 'Review', content: reviewTab },
       { id: 'analytics', label: 'Analytics', content: analyticsTab },
+      { id: 'review', label: 'Review', content: reviewTab },
       { id: 'records', label: 'Records and policies', content: recordsTab },
     ]} />
   </div>;
@@ -97,6 +106,15 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
 function ScopeChart({ title, subtitle, data, children, scope, unit, population }: { title: string; subtitle: string; data: ChartDatum[]; children: (selected: string | null, select: (key: string | null) => void) => ReactNode; scope: string; unit: string; population: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   return <div className="ledger com-01-chart-shell"><ChartFrame title={title} subtitle={subtitle} scopeText={scope} state="ready" data={data} unitLabel={unit} population={population} actions={selected && <button type="button" className="button-secondary" onClick={() => setSelected(null)}>Clear selection</button>}>{children(selected, setSelected)}</ChartFrame></div>;
+}
+
+/** The bordered statistics boxes, collapsed by default below the charts. Nothing is removed; it only starts closed. */
+export function ComplianceDetailedStatistics({ data }: { data: ComplianceAnalytics }) {
+  if (!data.performance) return null;
+  return <details className="panel com-details">
+    <summary className="com-details-summary">Detailed statistics</summary>
+    <div className="com-details-body"><ComplianceStatisticsPanel statistics={data.performance} /></div>
+  </details>;
 }
 
 export function ComplianceAnalyticsPanels({ data }: { data: ComplianceAnalytics }) {
@@ -123,7 +141,6 @@ export function ComplianceAnalyticsPanels({ data }: { data: ComplianceAnalytics 
       <h3 className="font-bold">Current saved Compliance statistics</h3>
       <p>{data.observations.total} saved observations; {data.evaluations.latest} latest saved evaluations. Unsaved previews are separate. Unsupported legacy formats are excluded, not translated into current outcomes.</p>
       <p className="text-sm">All twelve policies in supported catalogue evaluations use effective human-reviewed outcomes. Counts are current policy checks, not unique policies or workers. {scope}</p>
-      <ComplianceStatisticsPanel statistics={statistics} />
       <ScopeChart title="Compliance outcomes" subtitle="Four separate effective statuses; N/A excluded" data={chart} scope={scope} unit="policy checks" population="Current supported saved policy results">{(selected, select) => <DonutChart data={chart} selectedKey={selected} onSelect={select} ariaLabel="Current Compliance outcome distribution" unitLabel="policy checks" population="Latest supported evaluations; N/A separate" emptyMessage="No current supported saved checks. Performance is not available." />}</ScopeChart>
     </section>;
   }

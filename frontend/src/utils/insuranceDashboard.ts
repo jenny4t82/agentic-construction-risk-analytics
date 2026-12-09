@@ -16,6 +16,12 @@ export function insuranceAnalyticsFilters(workArea: string, start: string, end: 
   if (filters.start && filters.end && filters.start >= filters.end) throw new Error('Start must precede exclusive end.');
   return filters;
 }
+/** Analytics is the default tab; links that open the incident drawer (incident_id, observation_id or new) open Incidents. */
+export function insuranceInitialTab(hash: string): 'analytics' | 'incidents' {
+  if (hash.split('?')[0] !== '#incident-review') return 'analytics';
+  const params = new URLSearchParams(hash.split('?')[1] ?? '');
+  return ['incident_id', 'observation_id', 'new'].some(key => params.has(key)) ? 'incidents' : 'analytics';
+}
 export function insuranceAnalyticsError(reason: unknown): string {
   const status = reason && typeof reason === 'object' && 'status' in reason ? reason.status : null;
   if (status === 401) return 'Your session expired. Sign in again to view Insurance analytics.';
@@ -30,6 +36,7 @@ export function isInsuranceAnalytics(value: unknown): value is InsuranceAnalytic
   if (!object(value) || value.schema_version !== 'insurance-analytics-v1' || !object(value.scope)) return false;
   const scope = value.scope;
   if (scope.timestamp_basis !== 'insurance_incident_drafts.created_at' || !['owned_incidents','all_permitted_incidents'].includes(String(scope.ownership))) return false;
+  if (!['all','reviewed','more_information_required','unreviewed','unassessed','unavailable'].includes(String(scope.review_status))) return false;
   if (!['work_area','start','end'].every(key => scope[key] === null || typeof scope[key] === 'string')) return false;
   if (!['interval','latest_assessment','latest_review','financial_unit'].every(key => typeof scope[key] === 'string')) return false;
   return counts(value.incidents,['total','with_assessment','without_assessment','with_any_review_history','with_latest_review_history','with_incomplete_or_unavailable_latest'])

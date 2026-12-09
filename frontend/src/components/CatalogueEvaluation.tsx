@@ -18,16 +18,16 @@ function CataloguePreviewTable({ checks }: { checks: (StatisticsCheck & { automa
   return <section className="panel p-5 space-y-3" aria-label="Unsaved twelve-policy preview"><h3 className="font-bold">Unsaved complete catalogue preview — C001–C012</h3><p className="text-sm">This is not a saved evaluation. N/A, Not checked and Needs verification are not compliant. Save Evaluation below to retain all twelve checks and enable append-only manual verification.</p><div className="overflow-x-auto"><table className="w-full text-sm text-left"><caption className="sr-only">Current applicability and compliance status for all twelve policies</caption><thead><tr><th scope="col">Policy</th><th scope="col">Applicability</th><th scope="col">Compliance status</th><th scope="col">Assessment method</th></tr></thead><tbody>{checks.map(row => <tr key={row.rule_id} className="border-t"><th scope="row" className="p-2">{row.rule_id} · {names[Number(row.rule_id.slice(1)) - 1]}</th><td>{row.applicability_state}</td><td>{row.applicability_state === 'Non-applicable' ? 'N/A' : row.compliance_status}</td><td>{row.automatic_assessment_supported ? 'PPE evidence + human review' : 'Manual verification only'}</td></tr>)}</tbody></table></div></section>;
 }
 
-export function CatalogueEvaluation({ evaluation, onUpdated }: { evaluation: ComplianceEvaluation; onUpdated: (record: ComplianceEvaluation) => void }) {
+export function CatalogueEvaluation({ evaluation, onUpdated, highlightResultId = null }: { evaluation: ComplianceEvaluation; onUpdated: (record: ComplianceEvaluation) => void; highlightResultId?: number | null }) {
   return <section className="panel p-5 space-y-4" aria-label="Saved twelve-policy evaluation">
     <h3 className="font-bold">Complete policy evaluation — C001–C012</h3>
     <p className="text-sm">Applicability and compliance are separate. N/A, Not checked and Needs verification are never counted as compliant. Automatic evidence is limited to helmet, vest and mask; other policies require manual verification.</p>
     <ComplianceStatisticsPanel statistics={complianceStatistics([evaluation.results])} />
-    {evaluation.results.map(row => <PolicyReview key={row.evaluation_result_id} row={row} evaluation={evaluation} onUpdated={onUpdated} />)}
+    {evaluation.results.map(row => <PolicyReview key={row.evaluation_result_id} row={row} evaluation={evaluation} onUpdated={onUpdated} highlighted={row.evaluation_result_id === highlightResultId} />)}
   </section>;
 }
 
-function PolicyReview({ row, evaluation, onUpdated }: { row: ComplianceEvaluationResult; evaluation: ComplianceEvaluation; onUpdated: (record: ComplianceEvaluation) => void }) {
+function PolicyReview({ row, evaluation, onUpdated, highlighted = false }: { row: ComplianceEvaluationResult; evaluation: ComplianceEvaluation; onUpdated: (record: ComplianceEvaluation) => void; highlighted?: boolean }) {
   const [status, setStatus] = useState<keyof typeof labels>('UNCERTAIN');
   const [note, setNote] = useState('');
   const [evidence, setEvidence] = useState('');
@@ -52,7 +52,8 @@ function PolicyReview({ row, evaluation, onUpdated }: { row: ComplianceEvaluatio
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Manual verification unavailable.'); }
     finally { setBusy(false); }
   };
-  return <article className="rounded-xl border border-slate-200 p-4 space-y-2">
+  return <article id={`policy-review-${row.evaluation_result_id}`} className={`rounded-xl border border-slate-200 p-4 space-y-2${highlighted ? ' com-needs-target' : ''}`}>
+    {highlighted && <p className="com-needs-target-label">Opened from Needs review. Check the evidence above, then record the review below.</p>}
     <h4 className="font-bold">{row.rule_id} · {names[Number(row.rule_id.slice(1)) - 1]}</h4>
     <p>Applicability: <strong>{row.applicability_state ?? 'Unverified'}</strong>{na ? ' — N/A' : ''}</p>
     <p>Effective compliance status: <strong>{na ? 'Not checked — excluded (N/A — not counted as compliant)' : row.compliance_status ?? 'Needs verification'}</strong></p>

@@ -10,6 +10,7 @@ import { ComplianceStatisticsPanel } from './ComplianceStatisticsPanel';
 import { ComplianceManagementPanels, PolicyCatalogue } from './ComplianceManagementPanels';
 import { ComplianceSummaryStrip } from './ComplianceSummaryStrip';
 import { CompliancePolicyOutcomes } from './CompliancePolicyOutcomes';
+import { ComplianceNeedsReview } from './ComplianceNeedsReview';
 import { ComplianceRuleChart } from './ComplianceRuleChart';
 import { PageTabs } from './PageTabs';
 import { DashboardFilterDisclosure, DemoDataBadge } from './DashboardFilterDisclosure';
@@ -68,6 +69,7 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
 
   const reviewTab = <section id="compliance-operations" tabIndex={-1} aria-labelledby="compliance-operations-title" className="space-y-4">
     <div><h2 id="compliance-operations-title" className="text-xl font-bold">Evaluation and review workspace</h2><p className="mt-1 text-sm">Screen observations, inspect evidence, save evaluations explicitly, then review saved results. Analytics refreshes after a confirmed save or review.</p></div>
+    <ComplianceNeedsReview revision={revision} />
     <ComplianceBatchPanel />
     <PolicyChecklistPage onSaved={reload} />
   </section>;

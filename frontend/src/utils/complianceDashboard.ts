@@ -24,6 +24,14 @@ export function complianceObservationTarget(hash: string): string | null {
   if (values.length !== 1 || !values[0].trim() || values[0].length > 256 || [...values[0]].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Invalid observation link.');
   return values[0];
 }
+/** Optional result to mark in the review panel (#compliance?observation_id=...&result_id=N). Anything but one positive integer is ignored. */
+export function complianceResultTarget(hash: string): number | null {
+  if (hash.split('?')[0] !== '#compliance') return null;
+  const values = new URLSearchParams(hash.split('?')[1] ?? '').getAll('result_id');
+  if (values.length !== 1 || !/^[1-9]\d{0,15}$/.test(values[0])) return null;
+  const id = Number(values[0]);
+  return Number.isSafeInteger(id) ? id : null;
+}
 /** Analytics is the default tab; a link to one observation (#compliance?observation_id=...) opens Review. An invalid link also opens Review, where its error is shown. */
 export function complianceInitialTab(hash: string): 'analytics' | 'review' {
   try { return complianceObservationTarget(hash) === null ? 'analytics' : 'review'; } catch { return 'review'; }

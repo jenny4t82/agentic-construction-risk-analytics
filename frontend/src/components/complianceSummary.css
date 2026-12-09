@@ -38,3 +38,19 @@
 .com-details-summary { cursor: pointer; padding: .8rem 1.25rem; font-weight: 700; font-size: .9rem; }
 .com-details-summary:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; border-radius: .5rem; }
 .com-details-body { padding: 0 1.25rem 1.25rem; }
+/* "Needs review" queue at the top of the Review tab. */
+.com-needs { display: grid; gap: .75rem; }
+.com-needs-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem; }
+.com-needs-count { font-size: .9rem; }
+.com-needs-count strong { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.com-needs-note, .com-needs-excluded { font-size: .8rem; color: var(--ss-muted, #52645a); }
+.com-needs-excluded { list-style: disc; padding-left: 1.25rem; display: grid; gap: .2rem; }
+.com-needs-filters { display: flex; flex-wrap: wrap; gap: .75rem; }
+.com-needs-filters .auth-label { min-width: 12rem; }
+.com-needs-obs { display: grid; gap: .1rem; }
+.com-needs-obs span { font-size: .75rem; color: var(--ss-muted, #52645a); }
+.com-needs-why { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.com-needs-flag { font-size: .75rem; color: var(--ss-muted, #52645a); }
+.com-needs-target { border-color: #0f766e; box-shadow: 0 0 0 2px rgba(15, 118, 110, .25); }
+.com-needs-target-label { font-size: .8rem; font-weight: 700; color: #0f766e; }
+#compliance-selected-evidence:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }

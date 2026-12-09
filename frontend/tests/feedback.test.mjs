@@ -14,13 +14,16 @@ registerHooks({
     }
   },
   load(url, context, next) {
+    // AppShell imports stylesheets; load them as empty modules so the shell can be rendered here.
+    if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: '' };
     if (/\.(ts|tsx)$/.test(url) && url.includes('/frontend/src/')) return { format: 'module', shortCircuit: true, source: ts.transpileModule(readFileSync(new URL(url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023, jsx: ts.JsxEmit.ReactJSX } }).outputText };
     return next(url, context);
   },
 });
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
-const { isAdminFeedbackSummary, submitFeedback, fetchAdminFeedback, pageFeedbackTarget, feedbackTargets } = await import('../src/api/feedback.ts');
+const { isAdminFeedbackSummary, submitFeedback, fetchAdminFeedback, pageFeedbackTarget, feedbackTargets, showsFeedbackControl } = await import('../src/api/feedback.ts');
+const { AppShell } = await import('../src/components/AppShell.tsx');
 const { appSectionOptions } = await import('../src/types/navigation.ts');
 const { FeedbackControl } = await import('../src/components/FeedbackControl.tsx');
 const { AdminFeedbackView, feedbackCharts } = await import('../src/components/AdminFeedbackPanel.tsx');
@@ -89,7 +92,7 @@ test('client posts to /feedback without a user id and reads /admin/feedback', as
 test('one global feedback control lives in the app shell; no per-page copies remain', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
   const shell = read('../src/components/AppShell.tsx');
-  assert.ok(shell.includes('<FeedbackControl key={activeSection} target={pageFeedbackTarget(activeSection)} />'));
+  assert.ok(shell.includes('{showsFeedbackControl(user.role) && <FeedbackControl key={activeSection} target={pageFeedbackTarget(activeSection)} />}'));
   for (const page of ['../src/App.tsx', '../src/components/ComplianceDashboardPage.tsx', '../src/components/InsuranceDashboardPage.tsx', '../src/components/ReportsPage.tsx'])
     assert.ok(!read(page).includes('FeedbackControl'), page);
 });
@@ -107,4 +110,27 @@ test('every app page maps to one allowed feedback page name, matching the backen
 test('dev server proxies the feedback and admin API paths to the backend', () => {
   const vite = readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8');
   for (const path of ["'/feedback'", "'/admin'"]) assert.ok(vite.includes(path), path);
+});
+
+test('top-bar Feedback control is shown for user and safety_officer, hidden for admin', t => {
+  // AppShell reads window.matchMedia once for its desktop layout; give the render a minimal stand-in.
+  const hadWindow = 'window' in globalThis;
+  if (!hadWindow) globalThis.window = { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) };
+  t.after(() => { if (!hadWindow) delete globalThis.window; });
+  const render = role => renderToStaticMarkup(createElement(AppShell, {
+    activeSection: 'compliance', onNavigate: () => {}, onLogout: () => {}, isSidebarCollapsed: false, onSidebarCollapsedChange: () => {},
+    user: { user_id: `u-${role}`, email: `${role}@example.test`, role, display_name: role },
+  }, createElement('p', null, 'page content')));
+  for (const role of ['user', 'safety_officer']) {
+    const html = render(role);
+    assert.match(html, /class="fb-control"/, role);
+    assert.match(html, />Feedback</, role);
+  }
+  const admin = render('admin');
+  assert.doesNotMatch(admin, /fb-control|>Feedback</);
+  assert.match(admin, /page content/);
+  assert.match(admin, /Admin overview/); // the rest of the shell is unchanged for admins
+  assert.equal(showsFeedbackControl('admin'), false);
+  assert.equal(showsFeedbackControl('safety_officer'), true);
+  assert.equal(showsFeedbackControl('user'), true);
 });

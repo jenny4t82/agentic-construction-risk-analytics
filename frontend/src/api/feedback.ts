@@ -32,6 +32,8 @@ const pageTargets: Record<AppPage, FeedbackTarget> = {
   reports: 'reporting', profile: 'profile', settings: 'settings', admin: 'admin',
 };
 export const pageFeedbackTarget = (page: AppPage): FeedbackTarget => pageTargets[page];
+/** The top-bar Feedback control is for users and Safety Officers; admins read feedback on the Admin overview instead. */
+export const showsFeedbackControl = (role: string): boolean => role !== 'admin';
 
 export interface FeedbackEntry { feedback_id: number; user_id: string; category: FeedbackCategory; target: FeedbackTarget; comment: string | null; created_at: string }
 export interface AdminFeedbackSummary {

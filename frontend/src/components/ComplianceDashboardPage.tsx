@@ -13,7 +13,7 @@ import { CompliancePolicyOutcomes } from './CompliancePolicyOutcomes';
 import { ComplianceNeedsReview } from './ComplianceNeedsReview';
 import { ComplianceRuleChart } from './ComplianceRuleChart';
 import { PageTabs } from './PageTabs';
-import { DashboardFilterDisclosure, DemoDataBadge } from './DashboardFilterDisclosure';
+import { DashboardFilterDisclosure } from './DashboardFilterDisclosure';
 import { canReviewAgents, createRequestGate } from '../utils/overview';
 import { analyticsError, complianceInitialTab, rateExclusions, rateLabel, ruleLabels } from '../utils/complianceDashboard';
 
@@ -94,7 +94,7 @@ function AuthorizedComplianceDashboard({ role }: { role: UserRole }) {
   </div>;
 
   return <div className="com-01 mx-auto max-w-7xl space-y-6">
-    <header className="com-01-heading"><div><div className="dash-kicker-row"><p className="page-kicker">Compliance Agent</p><DemoDataBadge /></div><h2 className="page-title">Compliance intelligence</h2><p className="page-description">The pilot monitors four PPE policies (C001 to C004): confirm work-area requirements and track human inspections.</p></div><a href="#compliance-operations" className="button-secondary" onClick={event => { event.preventDefault(); openWorkspace(); }}>Open evaluation workspace</a></header>
+    <header className="com-01-heading"><div><div className="dash-kicker-row"><p className="page-kicker">Compliance Agent</p></div><h2 className="page-title">Compliance intelligence</h2><p className="page-description">The pilot monitors four PPE policies (C001 to C004): confirm work-area requirements and track human inspections.</p></div><a href="#compliance-operations" className="button-secondary" onClick={event => { event.preventDefault(); openWorkspace(); }}>Open evaluation workspace</a></header>
     <DashboardFilterDisclosure label="Compliance reporting filters" activeCount={[filters.work_area, filters.start, filters.end].filter(value => value !== undefined).length}><section className="panel flex flex-wrap items-end gap-3 p-4" aria-label="Compliance reporting filters"><label className="text-sm font-semibold">Work area<input className="auth-input mt-1 min-w-48" value={filters.work_area ?? ''} onChange={event => setFilters(current => ({ ...current, work_area: event.target.value || undefined }))} placeholder="All work areas" /></label><label className="text-sm font-semibold">From<input className="auth-input mt-1" type="date" value={filters.start?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, start: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><label className="text-sm font-semibold">To (exclusive)<input className="auth-input mt-1" type="date" value={filters.end?.slice(0, 10) ?? ''} onChange={event => setFilters(current => ({ ...current, end: event.target.value ? `${event.target.value}T00:00:00Z` : undefined }))} /></label><button type="button" className="button-secondary" onClick={() => setFilters({})}>Clear filters</button></section></DashboardFilterDisclosure>
     <ComplianceSummaryStrip data={data} loading={loading} error={error} />
     <PageTabs selectedId={tab} onSelectedIdChange={id => setTab(id as ComplianceTab)} tabs={[

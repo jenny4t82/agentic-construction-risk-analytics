@@ -57,3 +57,9 @@ reports/model-evaluation/outputs/
 *.sqlite3
 *.db
 *.log
+
+reports/admin-feedback-backup-*/
+reports/tabs-backup-*/
+
+reports/admin-feedback-backup-*/
+reports/tabs-backup-*/

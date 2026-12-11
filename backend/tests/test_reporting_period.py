@@ -137,6 +137,28 @@ def _filled_shapes(page):
     return shapes
 
 
+def _summary_tile_rects(page):
+    """(x, top, height) in points for every summary-tile cell filled with PALE (#EDF3ED), label and value cells alike."""
+    data = page.get_contents().get_data().decode("latin-1")
+    stack, fill, numbers, rects = [], None, [], []
+    for token in _PDF_TOKEN.findall(data):
+        if re.fullmatch(r"[-\d.]+", token):
+            numbers.append(float(token))
+            continue
+        if token == "q":
+            stack.append(fill)
+        elif token == "Q":
+            fill = stack.pop()
+        elif token == "rg":
+            fill = tuple(round(value * 255) for value in numbers[-3:])
+        elif token == "re" and fill == (237, 243, 237):
+            x, y, w, h = numbers[-4:]
+            # fpdf2 draws cells upwards from y with a negative height: the top edge is the larger y.
+            rects.append((round(x, 2), round(max(y, y + h), 2), round(abs(h), 2)))
+        numbers = []
+    return rects
+
+
 class PeriodPdfLayoutTests(unittest.TestCase):
     """Cosmetic PDF fixes must not change any figure: same mocked analytics in, same numbers out."""
 
@@ -201,6 +223,36 @@ class PeriodPdfLayoutTests(unittest.TestCase):
         self.assertEqual(title_size, 23)
         # Title descenders (~0.25 em) must clear the Scope line's ascenders (~0.8 em). Before the fix the gap was ~10 pt.
         self.assertGreaterEqual(title_y - scope_y, title_size * 0.25 + scope_size * 0.8 + 1)
+
+    def test_summary_tiles_form_an_aligned_two_column_grid(self):
+        _, reader = self._report_and_pdf()
+        page = reader.pages[0]
+        labels = ["Observations", "Safety findings", "Alerts", "Compliance observations", "Saved evaluations",
+                  "Verified-applicable rate", "Insurance incidents", "Assessed incidents"]
+        baselines = {}
+
+        def visit(text, _cm, tm, _font, _size):
+            if text.strip() in labels:
+                baselines[text.strip()] = (round(tm[4], 2), round(tm[5], 2))
+        page.extract_text(visitor_text=visit)
+        self.assertEqual(sorted(baselines), sorted(labels))
+        rows = [labels[i:i + 2] for i in range(0, len(labels), 2)]
+        for left, right in rows:
+            self.assertEqual(baselines[left][1], baselines[right][1], f"{left} / {right}: labels start at different heights")
+            self.assertLess(baselines[left][0], baselines[right][0])
+        # Each row sits fully below the previous one.
+        row_baselines = [baselines[left][1] for left, _ in rows]
+        self.assertEqual(row_baselines, sorted(row_baselines, reverse=True))
+        # Tile cells: in each row, the left and right label cells share one top y and one height, and so do the value cells.
+        tops = {}
+        for x, top, height in _summary_tile_rects(page):
+            tops.setdefault(top, []).append((x, height))
+        cell_rows = [cells for _, cells in sorted(tops.items(), reverse=True)]
+        self.assertEqual(len(cell_rows), 8)  # 4 tile rows x (label cells, value cells)
+        for cells in cell_rows:
+            self.assertEqual(len(cells), 2, f"cells not paired at one top y: {cells}")
+            self.assertEqual(cells[0][1], cells[1][1])
+            self.assertNotEqual(cells[0][0], cells[1][0])
 
     def test_table_rows_are_neutral_and_status_colours_only_mark_bars(self):
         _, reader = self._report_and_pdf()

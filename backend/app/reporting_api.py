@@ -162,21 +162,25 @@ def _period_pdf(report):
         incidents = insurance.get("incidents", {})
         cards.extend([("Insurance incidents", incidents.get("total", 0)), ("Assessed incidents", incidents.get("with_assessment", 0))])
     width = pdf.epw / 2
-    for index, (label, value) in enumerate(cards):
-        if index % 2 == 0:
-            if pdf.will_page_break(25): pdf.add_page()
-            pdf.set_x(pdf.l_margin)
+    # Two-column tile grid: both tiles in a row start at the row's saved top y and have the same
+    # height (7 mm label + 9 mm value); the cursor then moves below the row before the next one.
+    label_height, value_height, row_gap = 7, 9, 4
+    for row_start in range(0, len(cards), 2):
+        if pdf.will_page_break(label_height + value_height + row_gap): pdf.add_page()
+        row_top = pdf.get_y()
+        for column, (label, value) in enumerate(cards[row_start:row_start + 2]):
+            x = pdf.l_margin + column * width
             pdf.set_fill_color(PALE)
             pdf.set_draw_color(LINE)
+            pdf.set_xy(x, row_top)
             pdf.set_font("SafeSite", "B", 9)
             pdf.set_text_color(JADE)
-            pdf.cell(width, 7, str(label), border=1, fill=True, new_x="RIGHT", new_y="TOP")
-            pdf.set_xy(pdf.l_margin + (index % 2) * width, pdf.get_y() + 7)
+            pdf.cell(width, label_height, str(label), border=1, fill=True, new_x="RIGHT", new_y="TOP")
+            pdf.set_xy(x, row_top + label_height)
             pdf.set_font("SafeSite", "B", 15)
             pdf.set_text_color(INK)
-            pdf.cell(width, 9, str(value), border="LRB", fill=True, new_x="RIGHT", new_y="TOP")
-            if index % 2 == 1 or index == len(cards) - 1:
-                pdf.ln(16)
+            pdf.cell(width, value_height, str(value), border="LRB", fill=True, new_x="RIGHT", new_y="TOP")
+        pdf.set_xy(pdf.l_margin, row_top + label_height + value_height + row_gap)
     for section in report["included_sections"]:
         pdf.add_page()
         if section == "safety":

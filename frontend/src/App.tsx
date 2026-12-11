@@ -20,6 +20,7 @@ import { IncidentReviewPage } from './components/IncidentReviewPage';
 import { AdminOverviewPage } from './components/AdminOverviewPage';
 import { landingPage } from './utils/adminOverview';
 import { AdminFeedbackPanel } from './components/AdminFeedbackPanel';
+import { AdminUsersPanel } from './components/AdminUsersPanel';
 import { loadUserPreferences, useUserPreferences } from './hooks/useUserPreferences';
 import { isAppPage, type AppPage } from './types/navigation';
 import type { AlertDetailResponse, AssessmentsResponse, AuthUser, ImageAssessmentParams, ObservationDetailResponse } from './types';
@@ -179,7 +180,7 @@ function AuthenticatedWorkspace({ user, section, navigate, onLogout }: { user: A
     {section === 'reports' && <ReportsPage user={user} />}
     {section === 'compliance' && <ComplianceDashboardPage role={user.role} />}
     {section === 'incident-review' && <IncidentReviewPage user={user} />}
-    {section === 'admin' && (user.role === 'admin' ? <AdminOverviewPage feedback={<AdminFeedbackPanel />} /> : <p role="alert" className="panel p-6">Administrator access required.</p>)}
+    {section === 'admin' && (user.role === 'admin' ? <AdminOverviewPage feedback={<AdminFeedbackPanel />} users={<AdminUsersPanel />} /> : <p role="alert" className="panel p-6">Administrator access required.</p>)}
     {section === 'profile' && <ProfilePage user={user} />}
     {section === 'settings' && <SettingsPage preferences={preferences.preferences} storageAvailable={preferences.storageAvailable} onSidebarCollapsedChange={preferences.setSidebarCollapsed} onDefaultLandingPageChange={preferences.setDefaultLandingPage} onReset={preferences.reset} />}
   </AppShell>;

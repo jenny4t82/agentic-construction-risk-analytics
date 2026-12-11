@@ -6,12 +6,13 @@ import { ComplianceAnalyticsPanels, ComplianceDetailedStatistics } from './Compl
 import { ComplianceRuleChart } from './ComplianceRuleChart';
 import { InsuranceAnalyticsPanels } from './InsuranceDashboardPage';
 import { ChartFrame, DonutChart, HBarChart, StackedBar } from './ledger';
+import { PageTabs } from './PageTabs';
 
 const emptySources: AdminSources = { observations: null, cases: null, zones: null, complianceAnalytics: null, complianceOverview: null, insurance: null };
 const agents: AdminAgent[] = ['Safety Agent', 'Compliance Agent', 'Insurance Agent'];
 
 /**
- * The six read-only requests this page makes on load (the feedback panel adds one more: 7 in total).
+ * The six read-only requests this page makes on load (the feedback and users panels add one each: 8 in total).
  * They start together and each settles on its own, so one failure never blanks the page.
  */
 export const adminLoaders: { [K in AdminSourceKey]: () => Promise<NonNullable<AdminSources[K]>> } = {
@@ -25,8 +26,8 @@ export const adminLoaders: { [K in AdminSourceKey]: () => Promise<NonNullable<Ad
 const sourceKeys = Object.keys(adminLoaders) as AdminSourceKey[];
 type LoadingState = boolean | Partial<Record<AdminSourceKey, boolean>>;
 
-/** Read-only administrator overview: aggregates only, no records, images or links into records. */
-export function AdminOverviewPage({ feedback }: { feedback?: ReactNode }) {
+/** Read-only administrator overview: aggregates only, no records, images or links into records. The Users tab is passed in. */
+export function AdminOverviewPage({ feedback, users }: { feedback?: ReactNode; users?: ReactNode }) {
   const [sources, setSources] = useState<AdminSources>(emptySources);
   const [loading, setLoading] = useState<Partial<Record<AdminSourceKey, boolean>>>(() => Object.fromEntries(sourceKeys.map(key => [key, true])));
   useEffect(() => {
@@ -41,7 +42,7 @@ export function AdminOverviewPage({ feedback }: { feedback?: ReactNode }) {
     }
     return () => { active = false; };
   }, []);
-  return <AdminOverviewView sources={sources} loading={loading} feedback={feedback} />;
+  return <AdminOverviewView sources={sources} loading={loading} feedback={feedback} users={users} />;
 }
 
 function AdminChart({ title, subtitle, scope, state, data, unit, population, kind = 'bar', emptyMessage }: {
@@ -61,7 +62,8 @@ function Unavailable({ what }: { what: string }) {
   return <p role="status" className="panel adm-unavailable p-5">{what}: Not available. The request failed, so no figures are shown (not 0).</p>;
 }
 
-export function AdminOverviewView({ sources, loading, feedback }: { sources: AdminSources; loading: LoadingState; feedback?: ReactNode }) {
+export function AdminOverviewView({ sources, loading, feedback, users }: { sources: AdminSources; loading: LoadingState; feedback?: ReactNode; users?: ReactNode }) {
+  const [tab, setTab] = useState('overview');
   const isLoading = (key: AdminSourceKey) => typeof loading === 'boolean' ? loading : loading[key] ?? false;
   const state = (key: AdminSourceKey, data: unknown) => isLoading(key) ? 'loading' as const : data === null ? 'unavailable' as const : 'ready' as const;
   const tiles = adminTiles(sources);
@@ -106,13 +108,7 @@ export function AdminOverviewView({ sources, loading, feedback }: { sources: Adm
       </div>,
   };
 
-  return <div className="adm-page space-y-6">
-    <header>
-      <p className="page-kicker">Administration</p>
-      <h2 className="page-title">Admin overview</h2>
-      <p className="page-description">Aggregates for the whole system, grouped by agent. Read-only: no records, images or individual cases are shown here. A figure that could not be loaded reads "Not available", never 0.</p>
-    </header>
-
+  const overview = <div className="space-y-6">
     {agents.map(agent => {
       const id = `adm-${agent.split(' ')[0].toLowerCase()}-title`;
       return <section key={agent} className="adm-agent-section" aria-labelledby={id}>
@@ -127,5 +123,17 @@ export function AdminOverviewView({ sources, loading, feedback }: { sources: Adm
     })}
 
     {feedback}
+  </div>;
+
+  return <div className="adm-page space-y-6">
+    <header>
+      <p className="page-kicker">Administration</p>
+      <h2 className="page-title">Admin overview</h2>
+    </header>
+
+    {users ? <PageTabs selectedId={tab} onSelectedIdChange={setTab} tabs={[
+      { id: 'overview', label: 'Overview', content: overview },
+      { id: 'users', label: 'Users', content: users },
+    ]} /> : overview}
   </div>;
 }

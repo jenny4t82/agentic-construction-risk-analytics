@@ -14,6 +14,9 @@
 .adm-agent-section { display: grid; gap: .9rem; padding-top: 1rem; border-top: 1px solid var(--ss-border, #d7dfd9); }
 .adm-agent-section:first-of-type { border-top: 0; padding-top: 0; }
 .adm-unavailable { color: var(--ss-muted, #52645a); }
+/* Users tab: email search above the account table. */
+.adm-users-search { max-width: 22rem; font-weight: 700; }
+.adm-users-search input { min-height: 44px; padding: .5rem .75rem; border: 1px solid var(--ss-border, #d7dfd9); border-radius: .5rem; background: #fff; font-weight: 400; }
 @media (max-width: 900px) { .adm-charts { grid-template-columns: 1fr; } }
 /* Feedback control on agent dashboards, and the admin feedback list. */
 .fb-control { border: 1px solid var(--ss-border, #d7dfd9); border-radius: .75rem; background: #fff; max-width: 34rem; }

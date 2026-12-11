@@ -65,6 +65,7 @@ from .reporting import available_work_areas, get_report_pdf_evidence, get_safety
 from .report_pdf import render_safety_report_pdf
 from .reporting_api import router as consolidated_reporting_router
 from .feedback_api import router as feedback_router
+from .admin_users_api import router as admin_users_router
 from .safety_agent import assess_safety, decide_alert, detect_objects, load_model
 from .safety_graph import run_safety_graph
 from .assessment_context import assessment_state, correct_assessment, find_assessment
@@ -589,6 +590,7 @@ app = FastAPI(
 )
 app.include_router(consolidated_reporting_router)
 app.include_router(feedback_router)
+app.include_router(admin_users_router)
 
 
 def _alert_response(alert: Alert) -> AlertDetailResponse:

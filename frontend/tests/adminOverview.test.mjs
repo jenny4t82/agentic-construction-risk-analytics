@@ -104,7 +104,7 @@ test('page source is read-only, has no role controls and no record navigation', 
 test('admin route and sidebar are admin-only; landing-page options unchanged', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const shell = readFileSync(new URL('../src/components/AppShell.tsx', import.meta.url), 'utf8');
-  assert.ok(app.includes("section === 'admin' && (user.role === 'admin' ? <AdminOverviewPage feedback={<AdminFeedbackPanel />} /> :"));
+  assert.ok(app.includes("section === 'admin' && (user.role === 'admin' ? <AdminOverviewPage feedback={<AdminFeedbackPanel />} users={<AdminUsersPanel />} /> :"));
   assert.ok(shell.includes("user.role === 'admin' ? [...groups, adminGroup] : groups"));
   assert.equal(isAppPage('admin'), true);
   assert.ok(!appSectionOptions.some(option => option.id === 'admin'));
@@ -194,8 +194,27 @@ test('admin page shows no record links, registers or images', () => {
   assert.doesNotMatch(page, /InsuranceIncidentWorkspace|ObservationHistory|PolicyCatalogue|ComplianceManagementPanels|openRecords/);
 });
 
-test('page makes exactly 7 requests on load: 6 aggregate sources plus the feedback summary', () => {
+test('page makes exactly 8 requests on load: 6 aggregate sources plus the feedback summary and the user list', () => {
   assert.deepEqual(Object.keys(adminLoaders), ['observations', 'cases', 'zones', 'complianceAnalytics', 'complianceOverview', 'insurance']);
   const panel = readFileSync(new URL('../src/components/AdminFeedbackPanel.tsx', import.meta.url), 'utf8');
   assert.equal((panel.match(/fetchAdminFeedback\(/g) ?? []).length, 1);
+  const users = readFileSync(new URL('../src/components/AdminUsersPanel.tsx', import.meta.url), 'utf8');
+  assert.equal((users.match(/fetchAdminUsers\(/g) ?? []).length, 1);
+});
+
+test('with a Users slot the admin page shows Overview and Users tabs; Overview content is unchanged', () => {
+  const html = renderToStaticMarkup(createElement(AdminOverviewView, { sources: richSources(), loading: false, users: createElement('p', null, 'USERS-SLOT') }));
+  assert.match(html, /role="tablist"/);
+  assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>Overview</);
+  assert.match(html, /role="tab"[^>]*aria-selected="false"[^>]*>Users</);
+  assert.ok(html.includes('USERS-SLOT'));
+  for (const text of ['Observations recorded', 'Safety Cases', 'Compliance policy checks by status', 'Alerts by status']) assert.ok(html.includes(text), `missing ${text}`);
+  // The Users panel is present but hidden until its tab is chosen.
+  assert.match(html, /role="tabpanel"[^>]*hidden=""[^>]*><p>USERS-SLOT/);
+});
+
+test('without a Users slot the admin page renders as before, with no tabs', () => {
+  const html = renderToStaticMarkup(createElement(AdminOverviewView, { sources: richSources(), loading: false }));
+  assert.doesNotMatch(html, /role="tablist"/);
+  assert.ok(html.includes('Observations recorded'));
 });

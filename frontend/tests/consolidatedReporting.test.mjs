@@ -23,7 +23,7 @@ const { renderToStaticMarkup } = await import('react-dom/server');
 const util = await import('../src/utils/consolidatedReporting.ts');
 const api = await import('../src/api/client.ts');
 const { ConsolidatedReportPreview } = await import('../src/components/ConsolidatedReportPreview.tsx');
-const { ConsolidatedReportingPage } = await import('../src/components/ConsolidatedReportingPage.tsx');
+const { ConsolidatedReportingPage, defaultPeriodRange } = await import('../src/components/ConsolidatedReportingPage.tsx');
 const { ReportsPage } = await import('../src/components/ReportsPage.tsx');
 const data = JSON.parse(readFileSync(new URL('./fixtures/consolidated-report.json',import.meta.url),'utf8'));
 const fixture = kind => structuredClone(data[kind ?? 'observation']);
@@ -90,3 +90,20 @@ test('unauthorized consolidated component never mounts source discovery',()=>{co
 test('period report offers scoped date configuration, preview and guarded PDF download',()=>{const src=readFileSync(new URL('../src/components/ConsolidatedReportingPage.tsx',import.meta.url),'utf8');for(const text of ['Period report','From','To (exclusive)','Safety Agent report','Compliance Agent report','Insurance Agent report','Consolidated period report','Generate report preview','Download PDF','report &&','disabled={busy || !report}','apiFetch(url(\'preview\'))','apiFetch(url(\'download\'))'])assert.ok(src.includes(text),`missing period report behavior: ${text}`);for(const text of ['DEMO DATA is explicitly identified','{report.demo_data_notice}'])assert.ok(!src.includes(text),`DEMO DATA notice should be hidden: ${text}`);});
 test('source changes key report session; source and version lookup guards preserved',()=>{const src=readFileSync(new URL('../src/components/ConsolidatedReportingPage.tsx',import.meta.url),'utf8');for(const text of ['key={`${user.user_id}:${user.role}:${kind}`}','key={`${kind}:${selected}`}','key={JSON.stringify(selection)}','fetchObservationDetail(id)','if (active)','requests.cancel(); blobs.dispose();','setReport(null)','Regenerate Preview'])assert.ok(src.includes(text));});
 test('Insurance saved report route and historical format remain independent',()=>{const src=readFileSync(new URL('../src/components/InsuranceDashboardPage.tsx',import.meta.url),'utf8');assert.ok(src.includes(".has('assessment_id')"));assert.ok(src.includes('<InsuranceIncidentWorkspace user={user} />'));});
+
+test('period report defaults: From is the 1st of the month, To (exclusive) is tomorrow so today is included', () => {
+  const cases = [
+    ['2026-12-11T09:30:00Z', '2026-12-01', '2026-12-12'],
+    ['2026-01-31T23:59:59Z', '2026-01-01', '2026-02-01'],
+    ['2026-12-31T00:00:00Z', '2026-12-01', '2027-01-01'],
+    ['2028-02-28T12:00:00Z', '2028-02-01', '2028-02-29'],
+    ['2026-03-01T00:00:00Z', '2026-03-01', '2026-03-02'],
+  ];
+  for (const [now, start, end] of cases) {
+    assert.deepEqual(defaultPeriodRange(new Date(now)), { start, end }, now);
+    assert.ok(start < end, 'From is always before To');
+  }
+  const src = readFileSync(new URL('../src/components/ConsolidatedReportingPage.tsx', import.meta.url), 'utf8');
+  assert.ok(src.includes('useState(() => defaultPeriodRange(new Date()))'));
+  assert.ok(src.includes('start: `${start}T00:00:00Z`, end: `${end}T00:00:00Z`'), 'query basis unchanged');
+});

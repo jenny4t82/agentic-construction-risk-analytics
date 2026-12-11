@@ -17,6 +17,9 @@ PALE = "#EDF3ED"
 INK = "#1F2C25"
 MUTED = "#5F7066"
 LINE = "#D3DDD4"
+# Neutral table fills: white rows with very light grey stripes. Status colours are never used for striping.
+WHITE = "#FFFFFF"
+NEUTRAL_STRIPE = "#F4F5F4"
 STATUS = {
     "COMPLIANT": "Compliant", "NON_COMPLIANT": "Non-compliant",
     "UNCERTAIN": "Needs verification", "NOT_CHECKED": "Not checked",
@@ -98,10 +101,11 @@ class _ConsolidatedPDF(FPDF):
         self.cell(self.epw * .75, 5, "Internal review | Human verification required")
         self.cell(self.epw * .25, 5, f"Page {self.page_no()} of {{nb}}", align="R")
 
-    def paragraph(self, value, *, size=9.5, bold=False, color=INK):
+    def paragraph(self, value, *, size=9.5, bold=False, color=INK, line_height=None):
+        # Default 5 mm suits body text; large text (e.g. a title) must pass a taller line_height or it overlaps the next line.
         self.set_font("SafeSite", "B" if bold else "", size)
         self.set_text_color(color)
-        self.multi_cell(0, 5, _text(value, unicode_font=True),
+        self.multi_cell(0, line_height or 5, _text(value, unicode_font=True),
                         new_x="LMARGIN", new_y="NEXT", wrapmode="WORD", align="L")
 
     def heading(self, title, subtitle=None):
@@ -114,16 +118,20 @@ class _ConsolidatedPDF(FPDF):
             self.paragraph(subtitle, color=MUTED)
             self.ln(3)
 
-    def grid(self, headers, rows, widths, *, align=None, size=8.5):
+    def grid(self, headers, rows, widths, *, align=None, size=8.5, neutral=False):
         if not rows:
             return
         self.set_font("SafeSite", size=size)
         self.set_text_color(INK)
         self.set_draw_color(LINE)
+        if neutral:
+            # fpdf2 paints unstriped rows with the current fill colour, so set white explicitly
+            # instead of inheriting whatever an earlier chart left behind.
+            self.set_fill_color(WHITE)
         with self.table(
             col_widths=widths, line_height=4.7, padding=2.1,
             text_align=align or "LEFT", wrapmode="WORD", repeat_headings=1,
-            cell_fill_color=PALE, cell_fill_mode=TableCellFillMode.ROWS,
+            cell_fill_color=NEUTRAL_STRIPE if neutral else PALE, cell_fill_mode=TableCellFillMode.ROWS,
             borders_layout="HORIZONTAL_LINES",
             headings_style=FontFace(emphasis="B", color=FOREST, fill_color="#DEE8E0"),
         ) as table:
@@ -131,6 +139,8 @@ class _ConsolidatedPDF(FPDF):
                 row = table.row()
                 for value in values:
                     row.cell(_text(value if value is not None else "Not recorded", unicode_font=True))
+        if neutral:
+            self.set_fill_color(WHITE)
         self.ln(4)
 
 

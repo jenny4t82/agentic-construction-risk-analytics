@@ -14,7 +14,7 @@ from .db_models import UserAccount
 from .reporting_agent import ConsolidatedReport, DownloadRequest, ReportSelection
 from .reporting_service import ReportSourceError, load_authorized_report
 from .consolidated_report_pdf import (
-    _ConsolidatedPDF, FOREST, JADE, INK, MUTED, PALE, LINE,
+    _ConsolidatedPDF, FOREST, JADE, INK, MUTED, PALE, LINE, WHITE,
     render_consolidated_report_pdf, safe_report_filename,
 )
 from .report_pdf import _font_path, _bold_font_path, _fallback_font_paths
@@ -29,6 +29,14 @@ REPORT_HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options"
 
 
 PERIOD_SCOPES = {"safety", "compliance", "insurance", "consolidated"}
+# Labels only: say what each Compliance count is counting. Numbers and rules are unchanged.
+# Automatic PPE outcomes fold Not checked into Uncertain (compliance_analytics); catalogue statuses keep it separate.
+AUTOMATIC_OUTCOME_LABELS = {"COMPLIANT": "Compliant checks", "NON_COMPLIANT": "Non-compliant checks",
+                            "UNCERTAIN": "Uncertain checks (incl. not checked)"}
+COMPLIANCE_COUNT_NOTE = ("Counts below are policy checks in each observation's latest saved evaluation, not observations. "
+                         "Catalogue policy checks cover all 12 catalogue policies (C001-C012) and list Not checked separately. "
+                         "Automatic PPE checks cover C001, C003 and C004 only and count Not checked as Uncertain, "
+                         "so the two Uncertain figures measure different things.")
 
 
 def _period_report(db, actor, start: datetime, end: datetime, scope: str):
@@ -69,15 +77,16 @@ def _flat_numeric_rows(value, prefix=""):
     return rows
 
 
-def _period_bar_chart(pdf, title, values):
+def _period_bar_chart(pdf, title, values, labels=None):
     """Render a compact, labeled vector bar chart only when real counts exist."""
-    rows = [(str(label).replace("_", " ").title(), value, str(label).upper())
+    labels = labels or {}
+    rows = [(labels.get(label, str(label).replace("_", " ").title()), value, str(label).upper())
             for label, value in (values.items() if isinstance(values, dict) else [])
             if isinstance(value, int) and not isinstance(value, bool) and value > 0]
     if not rows:
         return
     pdf.heading(title)
-    label_width, value_width = 48, 14
+    label_width, value_width = 62, 14
     bar_width = pdf.epw - label_width - value_width - 4
     maximum = max(value for _, value, _ in rows)
     for label, value, raw_label in rows:
@@ -87,7 +96,7 @@ def _period_bar_chart(pdf, title, values):
         pdf.set_font("SafeSite", size=8)
         pdf.set_text_color(INK)
         pdf.set_xy(pdf.l_margin, y)
-        pdf.cell(label_width, 7, label[:34])
+        pdf.cell(label_width, 7, label[:40])
         x = pdf.l_margin + label_width
         pdf.set_fill_color(238, 242, 239)
         pdf.rect(x, y + 1.5, bar_width, 4, style="F")
@@ -103,6 +112,8 @@ def _period_bar_chart(pdf, title, values):
         pdf.set_font("SafeSite", "B", 8)
         pdf.cell(value_width, 7, str(value), align="R")
         pdf.set_y(y + 8)
+    # Do not leave a status colour active: later tables would inherit it as a row fill.
+    pdf.set_fill_color(WHITE)
     pdf.ln(2)
 
 
@@ -129,7 +140,8 @@ def _period_pdf(report):
     pdf.set_text_color(JADE)
     pdf.paragraph("SYNTHETIC DEMO DATA IS IDENTIFIED; LIVE DATA IS NOT RECLASSIFIED", size=9, bold=True, color=JADE)
     pdf.ln(4)
-    pdf.paragraph("Period analytics report", size=23, bold=True, color=FOREST)
+    pdf.paragraph("Period analytics report", size=23, bold=True, color=FOREST, line_height=11)
+    pdf.ln(1)
     pdf.paragraph("Scope: " + report["scope"].capitalize() + " Agent" if report["scope"] != "consolidated" else "Scope: Consolidated authorized portfolio", bold=True)
     pdf.paragraph(f"Period: {report['period']['start']} to {report['period']['end_exclusive']} (end exclusive)")
     pdf.paragraph("Generated: " + report["generated_at"], color=MUTED)
@@ -154,39 +166,48 @@ def _period_pdf(report):
         if index % 2 == 0:
             if pdf.will_page_break(25): pdf.add_page()
             pdf.set_x(pdf.l_margin)
-        pdf.set_fill_color(PALE)
-        pdf.set_draw_color(LINE)
-        pdf.set_font("SafeSite", "B", 9)
-        pdf.set_text_color(JADE)
-        pdf.cell(width, 7, str(label), border=1, fill=True, new_x="RIGHT", new_y="TOP")
-        pdf.set_xy(pdf.l_margin + (index % 2) * width, pdf.get_y() + 7)
-        pdf.set_font("SafeSite", "B", 15)
-        pdf.set_text_color(INK)
-        pdf.cell(width, 9, str(value), border="LRB", fill=True, new_x="RIGHT", new_y="TOP")
-        if index % 2 == 1 or index == len(cards) - 1:
-            pdf.ln(16)
+            pdf.set_fill_color(PALE)
+            pdf.set_draw_color(LINE)
+            pdf.set_font("SafeSite", "B", 9)
+            pdf.set_text_color(JADE)
+            pdf.cell(width, 7, str(label), border=1, fill=True, new_x="RIGHT", new_y="TOP")
+            pdf.set_xy(pdf.l_margin + (index % 2) * width, pdf.get_y() + 7)
+            pdf.set_font("SafeSite", "B", 15)
+            pdf.set_text_color(INK)
+            pdf.cell(width, 9, str(value), border="LRB", fill=True, new_x="RIGHT", new_y="TOP")
+            if index % 2 == 1 or index == len(cards) - 1:
+                pdf.ln(16)
     for section in report["included_sections"]:
         pdf.add_page()
         if section == "safety":
             pdf.heading("Safety & Site Risk", "Persisted observations and supported risk/alert analytics.")
-            pdf.grid(["Measure", "Count"], [["Observations", safety["observations"]], ["Supported findings", safety["findings"]], ["Individual alerts", safety["alerts"]]], (120, 58))
+            pdf.grid(["Measure", "Count"], [["Observations", safety["observations"]], ["Supported findings", safety["findings"]], ["Individual alerts", safety["alerts"]]], (120, 58), neutral=True)
             distribution = safety.get("risk_distribution", {})
             if isinstance(distribution, dict) and distribution:
                 _period_bar_chart(pdf, "Finding risk distribution", distribution)
                 pdf.heading("Finding risk distribution counts")
-                pdf.grid(["Risk band", "Finding rows"], [[str(k).capitalize(), v] for k, v in distribution.items()], (120, 58))
+                pdf.grid(["Risk band", "Finding rows"], [[str(k).capitalize(), v] for k, v in distribution.items()], (120, 58), neutral=True)
         elif section == "compliance":
             pdf.heading("Compliance", "Latest saved evaluations; applicability, review and non-compliance remain separate dimensions.")
             pdf.paragraph("Verified-applicable compliance rate: " + (f"{compliance['compliance_rate']}% ({compliance['compliance_rate_numerator']}/{compliance['compliance_rate_denominator']})" if compliance.get("compliance_rate") is not None else "not calculable (zero denominator)"), bold=True)
-            _period_bar_chart(pdf, "Supported outcome distribution", compliance.get("supported_outcomes"))
+            _period_bar_chart(pdf, "Automatic PPE policy checks by outcome (C001, C003, C004)", compliance.get("supported_outcomes"), AUTOMATIC_OUTCOME_LABELS)
+            pdf.paragraph(COMPLIANCE_COUNT_NOTE, size=8, color=MUTED)
+            pdf.ln(2)
             rows = []
-            for title, source in (("Saved policy status", compliance.get("catalogue_statuses")), ("Supported outcomes", compliance.get("supported_outcomes")), ("Applicability outcomes", compliance.get("applicable_outcomes")), ("Review / availability", compliance.get("supported_results"))):
-                rows.extend([[title, name, count] for name, count in _flat_numeric_rows(source)])
+            for title, source, folds_not_checked in (
+                    ("Catalogue policy checks (C001-C012)", compliance.get("catalogue_statuses"), False),
+                    ("Automatic PPE checks", compliance.get("supported_outcomes"), True),
+                    ("Automatic PPE checks, verified applicable", compliance.get("applicable_outcomes"), True),
+                    ("Automatic PPE checks: review and availability", compliance.get("supported_results"), False)):
+                rows.extend([[title, f"{name} (incl. not checked)" if folds_not_checked and name == "UNCERTAIN" else name, count]
+                             for name, count in _flat_numeric_rows(source)])
             rules = compliance.get("rules", {})
             for rule_id, rule in rules.items() if isinstance(rules, dict) else []:
-                rows.extend([[f"Policy {rule_id}", name.split(" / ")[-1].capitalize(), count] for name, count in _flat_numeric_rows(rule)])
+                rows.extend([[f"Automatic PPE checks, policy {rule_id}",
+                              "Uncertain (incl. not checked)" if name.split(" / ")[-1] == "UNCERTAIN" else name.split(" / ")[-1].capitalize(), count]
+                             for name, count in _flat_numeric_rows(rule)])
             if rows:
-                pdf.grid(["Population", "Status / measure", "Rows"], rows, (44, 94, 40), size=8)
+                pdf.grid(["Population", "Status / measure", "Policy checks"], rows, (52, 86, 40), size=8, neutral=True)
         else:
             pdf.heading("Insurance", "Authorized persisted incidents and latest saved assessments; this is not claim adjudication.")
             _period_bar_chart(pdf, "Latest saved injury severity", insurance.get("severity"))
@@ -194,11 +215,11 @@ def _period_pdf(report):
             for title, source in (("Incident coverage", insurance.get("incidents")), ("Assessment coverage", insurance.get("assessments")), ("Severity", insurance.get("severity")), ("Severity evidence", insurance.get("severity_evidence_status")), ("Reviews", insurance.get("reviews")), ("Financial completeness", insurance.get("financial"))):
                 rows.extend([[title, name.split(" / ")[-1].replace("_", " ").capitalize(), count] for name, count in _flat_numeric_rows(source)])
             if rows:
-                pdf.grid(["Measure group", "Status / measure", "Count"], rows, (52, 86, 40), size=8)
+                pdf.grid(["Measure group", "Status / measure", "Count"], rows, (52, 86, 40), size=8, neutral=True)
             currencies = insurance.get("currencies", [])
             if currencies:
                 pdf.heading("Saved financial groups by currency and basis")
-                pdf.grid(["Currency / basis", "Incidents", "Known subtotal", "Complete total"], [[f"{r.get('currency')} / {r.get('basis') or 'unspecified'}", r.get("assessed_incidents"), r.get("known_component_subtotal") or "N/A", r.get("complete_exposure_total") or "N/A"] for r in currencies], (48, 28, 48, 48), size=8)
+                pdf.grid(["Currency / basis", "Incidents", "Known subtotal", "Complete total"], [[f"{r.get('currency')} / {r.get('basis') or 'unspecified'}", r.get("assessed_incidents"), r.get("known_component_subtotal") or "N/A", r.get("complete_exposure_total") or "N/A"] for r in currencies], (48, 28, 48, 48), size=8, neutral=True)
                 pdf.paragraph("Currencies and recorded/hypothetical bases are not combined. Amounts are saved aggregates, not verified loss or payout.", size=8, color=MUTED)
     pdf.heading("Provenance and limitations")
     pdf.paragraph(f"Generated by {report['generated_by']['role']} account {report['generated_by']['user_id']} using persisted analytics. Dates are start-inclusive and end-exclusive.")

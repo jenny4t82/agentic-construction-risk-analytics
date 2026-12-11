@@ -1,6 +1,7 @@
 """Period-report service and PDF checks using mocked read-only analytics."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -102,9 +103,118 @@ class PeriodReportTests(unittest.TestCase):
         for expected in ("SYNTHETIC DEMO DATA", "Executive summary", "Safety & Site Risk",
                          "Compliance", "Insurance", "INR / hypothetical", "USD / recorded",
                          "not claim adjudication", "Finding risk distribution",
-                         "Supported outcome distribution", "Latest saved injury severity"):
+                         "Automatic PPE policy checks by outcome", "Latest saved injury severity"):
             self.assertIn(expected.casefold(), text.casefold())
         self.assertTrue(data.startswith(b"%PDF-"))
+
+
+# Fill colours (RGB 0-255) used by the period PDF.
+STATUS_COLOURS = {(184, 63, 56), (194, 135, 37)}  # red (#B83F38) and amber (#C28725): meaning only, never striping
+NEUTRAL_ROW_FILLS = {(255, 255, 255), (244, 245, 244), (222, 232, 224)}  # white, neutral stripe, table heading
+_PDF_TOKEN = re.compile(r"\((?:[^()\\]|\\.)*\)|<[0-9A-Fa-f]*>|\[|\]|/[^\s/\[\]()<>]+|[-\d.]+|[A-Za-z'\"*]+")
+
+
+def _filled_shapes(page):
+    """(fill RGB, 'bar' | 'row') for every filled rectangle, tracking q/Q graphics-state save and restore."""
+    data = page.get_contents().get_data().decode("latin-1")
+    stack, fill, numbers, rect, shapes = [], None, [], None, []
+    for token in _PDF_TOKEN.findall(data):
+        if re.fullmatch(r"[-\d.]+", token):
+            numbers.append(float(token))
+            continue
+        if token == "q":
+            stack.append(fill)
+        elif token == "Q":
+            fill = stack.pop()
+        elif token == "rg":
+            fill = tuple(round(value * 255) for value in numbers[-3:])
+        elif token == "re":
+            rect = numbers[-4:]
+        elif token == "f" and rect is not None:
+            # Chart bars are 4 mm (~11 pt) tall; table rows and summary cards are taller.
+            shapes.append((fill, "bar" if abs(rect[3]) < 12 else "row"))
+        numbers = []
+    return shapes
+
+
+class PeriodPdfLayoutTests(unittest.TestCase):
+    """Cosmetic PDF fixes must not change any figure: same mocked analytics in, same numbers out."""
+
+    setUp = PeriodReportTests.setUp
+
+    def _report_and_pdf(self, scope="consolidated", start=None, end=None):
+        self.compliance["catalogue_statuses"] = {"COMPLIANT": 20, "NON_COMPLIANT": 6, "UNCERTAIN": 12, "NOT_CHECKED": 4, "NOT_APPLICABLE": 9}
+        self.compliance["rules"] = {"C001": {"COMPLIANT": 8, "NON_COMPLIANT": 2, "UNCERTAIN": 3}}
+        with patch("backend.app.reporting_api.get_safety_analytics", return_value=self.safety), \
+             patch("backend.app.reporting_api.compliance_analytics", return_value=self.compliance), \
+             patch("backend.app.reporting_api.insurance_analytics", return_value=self.insurance):
+            report = reporting_api._period_report(object(), self.actor, start or self.start, end or self.end, scope)
+        return report, PdfReader(BytesIO(reporting_api._period_pdf(report)))
+
+    def test_pdf_generates_for_the_current_period_in_every_scope(self):
+        now = datetime.now(timezone.utc)
+        start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+        end = datetime(now.year, now.month, now.day, tzinfo=timezone.utc) + timedelta(days=1)
+        for scope in ("consolidated", "safety", "compliance", "insurance"):
+            report, reader = self._report_and_pdf(scope, start, end)
+            self.assertGreaterEqual(len(reader.pages), 2, scope)
+            self.assertEqual(report["period"]["end_exclusive"], end.isoformat())
+
+    def test_headline_numbers_are_unchanged(self):
+        report, reader = self._report_and_pdf()
+        # The report data is exactly what analytics returned: nothing was recalculated or relabelled in the data.
+        self.assertEqual(report["compliance"], self.compliance)
+        self.assertEqual(report["insurance"], self.insurance)
+        self.assertEqual((report["safety"]["observations"], report["safety"]["findings"], report["safety"]["alerts"]), (4, 7, 3))
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        for expected in ("Observations\n4", "Safety findings\n7", "Alerts\n3", "71.4% (20/28)",
+                         "Observations 4", "Supported findings 7", "Individual alerts 3",
+                         "Uncertain checks (incl. not checked) 8",
+                         "Catalogue policy checks (C001-C012) UNCERTAIN 12",
+                         "Catalogue policy checks (C001-C012) NOT CHECKED 4",
+                         "Automatic PPE checks UNCERTAIN (incl. not checked) 8",
+                         "UNCERTAIN (incl. not checked) 5",
+                         "Automatic PPE checks, policy C001 Uncertain (incl. not checked) 3",
+                         "INR / hypothetical", "USD / recorded", "1340.00"):
+            self.assertIn(expected, text)
+
+    def test_compliance_tables_say_what_is_counted(self):
+        _, reader = self._report_and_pdf("compliance")
+        text = " ".join((page.extract_text() or "").replace("\n", " ") for page in reader.pages)
+        for expected in ("Automatic PPE policy checks by outcome (C001, C003, C004)", "Population Status / measure Policy checks",
+                         "policy checks in each observation's latest saved evaluation, not observations",
+                         "the two Uncertain figures measure different things"):
+            self.assertIn(expected, text)
+        for removed in ("Saved policy status", "Supported outcome distribution", "Applicability outcomes", "Status / measure Rows"):
+            self.assertNotIn(removed, text)
+
+    def test_title_does_not_overlap_scope_line(self):
+        _, reader = self._report_and_pdf()
+        baselines = {}
+
+        def visit(text, _cm, tm, _font, size):
+            for key in ("Period analytics report", "Scope:"):
+                if text.strip().startswith(key):
+                    baselines[key] = (tm[5], size * tm[0])
+        reader.pages[0].extract_text(visitor_text=visit)
+        (title_y, title_size), (scope_y, scope_size) = baselines["Period analytics report"], baselines["Scope:"]
+        self.assertEqual(title_size, 23)
+        # Title descenders (~0.25 em) must clear the Scope line's ascenders (~0.8 em). Before the fix the gap was ~10 pt.
+        self.assertGreaterEqual(title_y - scope_y, title_size * 0.25 + scope_size * 0.8 + 1)
+
+    def test_table_rows_are_neutral_and_status_colours_only_mark_bars(self):
+        _, reader = self._report_and_pdf()
+        bar_colours = set()
+        for number, page in enumerate(reader.pages, 1):
+            for fill, kind in _filled_shapes(page):
+                if kind == "bar":
+                    bar_colours.add(fill)
+                    continue
+                self.assertNotIn(fill, STATUS_COLOURS, f"page {number}: a table row is filled with a status colour")
+                if number > 1:
+                    self.assertIn(fill, NEUTRAL_ROW_FILLS, f"page {number}: unexpected row fill {fill}")
+        # Status colours are still used where they carry meaning (Non-compliant / High bars, Uncertain / Moderate bars).
+        self.assertTrue(STATUS_COLOURS <= bar_colours)
 
 
 class PeriodReportRoutePermissionTests(unittest.TestCase):

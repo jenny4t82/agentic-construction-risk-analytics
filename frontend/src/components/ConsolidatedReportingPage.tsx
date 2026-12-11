@@ -4,6 +4,16 @@ import type { ConsolidatedReport, ReportSelection } from '../types/reporting';
 import { apiFetch, downloadConsolidatedReport, fetchSafetyCases, fetchSafetyCase, fetchComplianceEvaluations, fetchInsuranceAssessments, fetchObservationDetail, listInsuranceIncidents, previewConsolidatedReport, queryObservations } from '../api/client';
 import { canReviewAgents } from '../utils/overview';
 import { formatDateTime } from '../utils/formatters';
+
+/**
+ * Default period: From = the 1st of the current month, To = tomorrow. To is exclusive and the query sends
+ * T00:00:00Z, so tomorrow (UTC calendar, matching that query) includes today's observations.
+ */
+export function defaultPeriodRange(now: Date): { start: string; end: string } {
+  const today = now.toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString().slice(0, 10);
+  return { start: `${today.slice(0, 8)}01`, end: tomorrow };
+}
 import { reportBlobDownloads, reportingError, reportingRequests } from '../utils/consolidatedReporting';
 import { ConsolidatedReportPreview } from './ConsolidatedReportPreview';
 
@@ -27,9 +37,9 @@ export function ConsolidatedReportingPage({ user }: { user: AuthUser }) {
 }
 
 function PeriodReport() {
-  const today = new Date().toISOString().slice(0, 10);
-  const [start, setStart] = useState(`${today.slice(0, 8)}01`);
-  const [end, setEnd] = useState(today);
+  const [initialRange] = useState(() => defaultPeriodRange(new Date()));
+  const [start, setStart] = useState(initialRange.start);
+  const [end, setEnd] = useState(initialRange.end);
   const [scope, setScope] = useState<'safety' | 'compliance' | 'insurance' | 'consolidated'>('consolidated');
   const [report, setReport] = useState<Record<string, any> | null>(null);
   const [busy, setBusy] = useState(false);
